@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Telegram Wrapped — Итоги года</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Subtle Editorial Line-Art Backdrop -->
+  <div class="zine-bg" aria-hidden="true">
+    <svg class="zine-bg-svg" viewBox="0 0 1440 900" fill="none">
+      <path d="M-80 180 C 180 40, 420 340, 260 420 C 110 490, 60 260, 390 190 C 720 120, 980 380, 1520 140" stroke="currentColor" stroke-width="1.2" opacity="0.14"/>
+      <path d="M1180 780 L1215 690 L1250 780 L1165 725 L1265 725 Z" stroke="currentColor" stroke-width="1.2" opacity="0.16"/>
+    </svg>
+  </div>
+
+  <!-- Top Navigation -->
+  <div class="topbar-wrap" id="mainTopbar">
+    <header class="topbar">
+      <a href="/" class="brand" id="brandHomeLink">
+        <span class="tg-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <path d="M20.665 3.717l-17.73 6.837c-1.21.486-1.203 1.161-.222 1.462l4.552 1.42 10.532-6.645c.498-.303.953-.14.579.192l-8.533 7.701h-.002l.002.001-.314 4.692c.46 0 .663-.211.921-.46l2.211-2.15 4.599 3.397c.848.467 1.457.227 1.668-.785l3.019-14.228c.309-1.239-.473-1.8-1.282-1.434z" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="brand-title">TELEGRAM</span>
+        <span class="brand-tag">WRAPPED</span>
+      </a>
+
+      <div class="topbar-controls">
+        <div class="year-picker">
+          <label for="yearSelect">ГОД</label>
+          <select id="yearSelect">
+            <option value="2026" selected>2026</option>
+            <option value="2025">2025</option>
+            <option value="2024">2024</option>
+          </select>
+        </div>
+        <button id="btnThemeToggle" class="icon-btn" type="button" aria-label="Переключить тему" title="Переключить тему">
+          <svg id="iconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/>
+            <path d="M17 4l.8 2.2L20 7l-2.2.8L17 10l-.8-2.2L14 7l2.2-.8L17 4Z"/>
+          </svg>
+          <svg id="iconSun" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="12" cy="12" r="4.5"/>
+            <path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+  </div>
+
+  <main class="container">
+    <!-- 1. EDITORIAL ZINE AUTH STAGE -->
+    <section id="landingSection" class="auth-stage">
+      <div class="auth-hero">
+        <div class="zine-tape-tag">
+          <span class="spark-dot"></span>
+          <span id="heroYearLabel">ВЫПУСК 2026</span>
+        </div>
+        <h1 class="display-title">
+          ТВОЙ ГОД В
+          <span class="outlined-pop">TELEGRAM</span>
+        </h1>
+        <p class="hero-lead">Главные люди, ночные диалоги, часы созвонов, любимые слова и стикеры — собранные в интерактивный зиновый выпуск.</p>
+      </div>
+
+      <div class="auth-card">
+        <div class="op-strip-top" aria-hidden="true"></div>
+
+        <!-- Segmented Control -->
+        <div class="auth-tabs" role="tablist" aria-label="Способ входа">
+          <button id="tabBtnQr" class="auth-tab active" type="button" role="tab" aria-selected="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/>
+              <rect x="8" y="8" width="3.5" height="3.5"/>
+              <rect x="12.5" y="12.5" width="3.5" height="3.5"/>
+              <path d="M13 8h3v3M8 13v3h3"/>
+            </svg>
+            QR-СКАНЕР
+          </button>
+          <button id="tabBtnJson" class="auth-tab" type="button" role="tab" aria-selected="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/>
+              <path d="M14 3v5h5M9 13l-2 2 2 2M15 13l2 2-2 2"/>
+            </svg>
+            ФАЙЛ RESULT.JSON
+          </button>
+        </div>
+
+        <!-- TAB PANEL 1: QR AUTH -->
+        <div id="panelQr" class="auth-panel">
+          <div id="qrIdle" class="auth-state">
+            <div class="zine-stamp-emblem" aria-hidden="true">
+              <svg class="zine-star-deco" viewBox="0 0 100 100" fill="none">
+                <path d="M50 4 L61 34 L93 25 L71 50 L93 75 L61 66 L50 96 L39 66 L7 75 L29 50 L7 25 L39 34 Z" fill="var(--pop-yellow)" stroke="var(--ink)" stroke-width="2.5"/>
+              </svg>
+              <div class="zine-plane-badge">
+                <svg viewBox="0 0 24 24" fill="none">
+                  <path d="M20.665 3.717l-17.73 6.837c-1.21.486-1.203 1.161-.222 1.462l4.552 1.42 10.532-6.645c.498-.303.953-.14.579.192l-8.533 7.701h-.002l.002.001-.314 4.692c.46 0 .663-.211.921-.46l2.211-2.15 4.599 3.397c.848.467 1.457.227 1.668-.785l3.019-14.228c.309-1.239-.473-1.8-1.282-1.434z" fill="currentColor"/>
+                </svg>
+              </div>
+            </div>
+            <h3>Прямой выпуск с любого устройства</h3>
+            <p class="auth-desc">Открой защищённый QR-код и наведи камеру в Telegram — сбор займёт около 15 секунд.</p>
+            <button id="btnStartQr" class="btn btn-cta" type="button">
+              <span>Показать QR-код</span>
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M4 10h12M11 5l5 5-5 5"/>
+              </svg>
+            </button>
+            <div class="trust-row">
+              <span class="trust-item">
+                <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="8" width="11" height="7.5" rx="1.5"/><path d="M6 8V5.5a3 3 0 0 1 6 0V8"/></svg>
+                Доступ привязан к подписанной cookie
+              </span>
+              <span class="trust-item">
+                <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 2L4 10h5l-1 6 6-8H9l1-6Z"/></svg>
+                Обычно 25–90 сек (догрузка с чекпоинта)
+              </span>
+            </div>
+          </div>
+
+          <!-- Saved Session State -->
+          <div id="qrSaved" class="auth-state hidden">
+            <div class="saved-profile-card">
+              <div id="savedUserAvatar" class="saved-avatar"></div>
+              <div class="saved-profile-info">
+                <span class="saved-status-dot">СЕССИЯ АКТИВНА</span>
+                <p id="savedUserText" class="saved-name">Аккаунт подключён</p>
+              </div>
+            </div>
+            <button id="btnOpenSaved" class="btn btn-cta" type="button">
+              <svg viewBox="0 0 20 20" fill="currentColor"><path d="M5 3.8v12.4L16.2 10 5 3.8Z"/></svg>
+              <span>Запустить мой Wrapped</span>
+            </button>
+            <div class="btn-row-subtle">
+              <button id="btnRescanSaved" class="btn btn-ghost btn-sm" type="button">
+                <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M15 9A6 6 0 1 1 13.2 4.7M15 3v3.5h-3.5"/></svg>
+                Пересканировать
+              </button>
+              <button id="btnForgetSaved" class="btn btn-ghost-danger btn-sm" type="button">Сменить аккаунт</button>
+            </div>
+          </div>
+
+          <!-- Connecting Spinner -->
+          <div id="qrLoading" class="auth-state hidden">
+            <div class="orbital-loader sm">
+              <div class="orbital-ring"></div>
+              <div class="orbital-core"></div>
+            </div>
+            <p class="auth-desc">Открываем защищённый канал с Telegram...</p>
+          </div>
+
+          <!-- Active QR Scanner Frame -->
+          <div id="qrDisplay" class="auth-state hidden">
+            <div class="qr-scanner-frame">
+              <span class="corner c-tl"></span>
+              <span class="corner c-tr"></span>
+              <span class="corner c-bl"></span>
+              <span class="corner c-br"></span>
+              <div class="scan-laser"></div>
+              <div id="qrSvgWrap" class="qr-svg"></div>
+            </div>
+            <p id="qrStatusText" class="qr-hint-title">Наведи камеру в Telegram</p>
+            <div class="qr-steps-chips">
+              <span>01 Настройки</span>
+              <span>/</span>
+              <span>02 Устройства</span>
+              <span>/</span>
+              <span>03 Подключить</span>
+            </div>
+            <button id="btnRefreshQr" class="btn btn-ghost hidden" type="button">Обновить QR-код</button>
+          </div>
+
+          <!-- 2FA Password State -->
+          <div id="qr2fa" class="auth-state hidden">
+            <div class="zine-key-icon" aria-hidden="true">
+              <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="9.5" cy="14" r="5.5"/>
+                <path d="M15 14h10M21 14v4M24.5 14v3"/>
+              </svg>
+            </div>
+            <h3>Облачный пароль (2FA)</h3>
+            <p class="auth-desc">На аккаунте включена двухэтапная защита. Введи пароль для входа:</p>
+            <form id="form2fa" class="form-2fa">
+              <label for="input2fa" class="sr-only">Пароль 2FA</label>
+              <input type="password" id="input2fa" placeholder="Облачный пароль" autocomplete="current-password" required />
+              <button type="submit" class="btn btn-primary">Войти</button>
+            </form>
+            <p id="error2fa" class="error-text hidden"></p>
+          </div>
+
+          <p id="qrError" class="error-text hidden"></p>
+        </div>
+
+        <!-- TAB PANEL 2: CLIENT-SIDE JSON -->
+        <div id="panelJson" class="auth-panel hidden">
+          <div class="json-panel-inner">
+            <span class="privacy-chip">
+              <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 2l6 2.5v4.5c0 4-2.6 6.4-6 7.5-3.4-1.1-6-3.5-6-7.5V4.5L9 2Z"/><path d="M6.5 9.2l1.8 1.8 3.5-3.6"/></svg>
+              100% локально в браузере · без отправки на сервер
+            </span>
+            <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="Загрузить файл result.json">
+              <input type="file" id="jsonFileInput" accept=".json,application/json" hidden />
+              <div class="drop-icon-circle" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 16V4M7 9l5-5 5 5"/>
+                  <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>
+                </svg>
+              </div>
+              <div class="drop-title">Перетащи <code>result.json</code> сюда</div>
+              <div class="drop-sub">или нажми, чтобы выбрать файл экспорта Telegram Desktop</div>
+            </div>
+
+            <details class="how-to">
+              <summary>Как выгрузить result.json за 20 секунд?</summary>
+              <ol>
+                <li>Открой <strong>Telegram Desktop</strong> → Настройки → Продвинутые → Экспорт данных Telegram.</li>
+                <li>Оставь галочки на <strong>Информация об аккаунте</strong> и <strong>Личные чаты</strong>, отключи все медиафайлы.</li>
+                <li>Выбери формат <strong>Машиночитаемый JSON</strong> и нажми «Экспортировать».</li>
+              </ol>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. EDITORIAL PROCESSING STAGE -->
+    <section id="processingSection" class="processing-stage hidden" aria-live="polite">
+      <div class="processing-card">
+        <div class="op-strip-top" aria-hidden="true"></div>
+
+        <div class="orbital-loader lg" aria-hidden="true">
+          <div class="orbital-ring"></div>
+          <div class="orbital-core">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path d="M20.665 3.717l-17.73 6.837c-1.21.486-1.203 1.161-.222 1.462l4.552 1.42 10.532-6.645c.498-.303.953-.14.579.192l-8.533 7.701h-.002l.002.001-.314 4.692c.46 0 .663-.211.921-.46l2.211-2.15 4.599 3.397c.848.467 1.457.227 1.668-.785l3.019-14.228c.309-1.239-.473-1.8-1.282-1.434z" fill="currentColor"/>
+            </svg>
+          </div>
+        </div>
+
+        <p id="procVibeText" class="proc-vibe">Собираем твой выпуск за год...</p>
+
+        <div class="proc-big-counter">
+          <span id="procMessagesCount">0</span>
+          <small>СООБЩЕНИЙ В АРХИВЕ</small>
+        </div>
+
+        <div class="proc-progress-track">
+          <div id="progressBar" class="proc-progress-fill" style="width: 8%"></div>
+        </div>
+
+        <div class="proc-meta-row">
+          <span id="progressTitle" class="proc-chat-pill">Подготовка...</span>
+          <span id="progressMeta" class="proc-stats-text">0 из 0 чатов · 0.0 сек</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. FULL EDITORIAL BENTO DASHBOARD -->
+    <section id="dashboardSection" class="dashboard hidden">
+      <div class="dash-toolbar">
+        <button id="btnReset" class="btn btn-ghost btn-sm" type="button">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 9H4M8 5L4 9l4 4"/></svg>
+          На главную
+        </button>
+        <div class="btn-row">
+          <button id="btnOpenStories" class="btn btn-cta btn-sm" type="button">
+            <svg viewBox="0 0 18 18" fill="currentColor"><path d="M5 3.5v11L14.5 9 5 3.5Z"/></svg>
+            Смотреть истории
+          </button>
+          <button id="btnDownloadPosterDash" class="btn btn-ghost btn-sm" type="button">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 3v8.5M5.5 8.5L9 12l3.5-3.5M3.5 14.5h11"/></svg>
+            Постер PNG
+          </button>
+          <button id="btnShareSummary" class="btn btn-ghost btn-sm" type="button">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="6" y="6" width="9" height="9" rx="1.5"/><path d="M12 6V4.5A1.5 1.5 0 0 0 10.5 3h-6A1.5 1.5 0 0 0 3 4.5v6A1.5 1.5 0 0 0 4.5 12H6"/></svg>
+            Скопировать итоги
+          </button>
+          <button id="btnRescanDash" class="btn btn-ghost btn-sm hidden" type="button">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M15 9A6 6 0 1 1 13.2 4.7M15 3v3.5h-3.5"/></svg>
+            Обновить
+          </button>
+        </div>
+      </div>
+
+      <div class="wrapped-hero">
+        <div class="op-strip-hero" aria-hidden="true"></div>
+        <div class="wrapped-hero-main">
+          <div id="heroAvatar" class="hero-user-avatar"></div>
+          <div>
+            <div class="wrapped-badges">
+              <span id="sourceBadge" class="wrapped-pill"></span>
+              <span id="archetypeBadge" class="wrapped-pill wrapped-pill-ink"></span>
+            </div>
+            <h1 id="dashTitle">Итоги года</h1>
+            <p id="dashSubtitle" class="wrapped-sub"></p>
+          </div>
+        </div>
+      </div>
+
+      <div id="qualityBanner" class="notice-banner hidden"></div>
+
+      <div class="kpi-grid">
+        <div class="card kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">ВСЕГО СООБЩЕНИЙ</span>
+            <span class="kpi-icon kpi-icon-red" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v11H8l-4 4V5Z"/><path d="M8 9h8M8 12.5h5"/></svg>
+            </span>
+          </div>
+          <div id="kpiMessages" class="kpi-value">0</div>
+          <div id="kpiMessagesSub" class="kpi-sub">0 отправлено · 0 получено</div>
+        </div>
+
+        <div class="card kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">ЛИЧНЫЕ ЗВОНКИ</span>
+            <span class="kpi-icon kpi-icon-lime" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6.5 4h3l1.5 4-2 1.5a11 11 0 0 0 5.5 5.5L16 13l4 1.5v3a2 2 0 0 1-2 2A15 15 0 0 1 4.5 6a2 2 0 0 1 2-2Z"/><path d="M15 5a4 4 0 0 1 4 4M15 2a7 7 0 0 1 7 7"/></svg>
+            </span>
+          </div>
+          <div id="kpiCalls" class="kpi-value">0 мин</div>
+          <div id="kpiCallsSub" class="kpi-sub">0 звонков</div>
+        </div>
+
+        <div class="card kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">АКТИВНЫХ ДНЕЙ</span>
+            <span class="kpi-icon kpi-icon-yellow" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 6.2L21 9.2l-5 4.3 1.6 6.5L12 16.5 6.4 20l1.6-6.5-5-4.3 6.6-1L12 2Z"/></svg>
+            </span>
+          </div>
+          <div id="kpiDays" class="kpi-value">0</div>
+          <div id="kpiDaysSub" class="kpi-sub">Макс. стрик: 0 дн.</div>
+        </div>
+
+        <div class="card kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">ВРЕМЯ В ПЕРЕПИСКЕ</span>
+            <span class="kpi-icon kpi-icon-lilac" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+            </span>
+          </div>
+          <div id="kpiActiveTime" class="kpi-value">0 мин</div>
+          <div id="kpiActiveTimeSub" class="kpi-sub">По 10-минутным сессиям</div>
+        </div>
+      </div>
+
+      <div class="dash-grid-2">
+        <div class="card">
+          <div class="card-head-row">
+            <h3>Топ собеседников</h3>
+            <div class="legend-inline">
+              <span><i class="dot dot-sent"></i>Ты</span>
+              <span><i class="dot dot-recv"></i>Тебе</span>
+            </div>
+          </div>
+          <div id="topContactsList" class="contacts-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head-row">
+            <h3>Топ по звонкам</h3>
+            <span id="callsTotalChatsHint" class="card-hint"></span>
+          </div>
+          <div id="topCallsList" class="contacts-list"></div>
+        </div>
+      </div>
+
+      <div class="dash-grid-2">
+        <div class="card">
+          <div class="card-head-row">
+            <h3>Топ-3 любимых слова</h3>
+            <span class="card-hint">Твой словарь</span>
+          </div>
+          <div id="topWordsList" class="words-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head-row">
+            <h3>Топ-3 стикера и GIF</h3>
+            <span class="card-hint">Твои фавориты</span>
+          </div>
+          <div id="topStickersGifs" class="stickers-gifs-wrap"></div>
+        </div>
+      </div>
+
+      <div class="dash-grid-2">
+        <div class="card">
+          <div class="card-head-row">
+            <h3>По часам суток</h3>
+            <span id="hourPeakHint" class="card-hint"></span>
+          </div>
+          <div id="hourChart" class="bar-chart"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head-row">
+            <h3>По месяцам</h3>
+            <span id="monthPeakHint" class="card-hint"></span>
+          </div>
+          <div id="monthChart" class="bar-chart"></div>
+        </div>
+      </div>
+
+      <div class="dash-grid-2">
+        <div class="card">
+          <div class="card-head-row">
+            <h3>По дням недели</h3>
+            <span id="weekdayPeakHint" class="card-hint"></span>
+          </div>
+          <div id="weekdayChart" class="bar-chart"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head-row">
+            <h3>Форматы общения</h3>
+            <span class="card-hint">Доля от всех сообщений</span>
+          </div>
+          <div id="mediaBreakdown" class="media-grid"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 4. SPOTIFY 2025 MIXTAPE / ZINE STORIES OVERLAY -->
+  <div id="storiesOverlay" class="stories-overlay hidden" role="dialog" aria-modal="true" aria-label="Telegram Wrapped Stories">
+    <div class="stories-stage-wrap">
+      <button id="btnStoryPrevDesktop" class="story-nav-arrow prev" type="button" aria-label="Предыдущий слайд">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M15 6l-6 6 6 6"/></svg>
+      </button>
+
+      <div id="storyViewport" class="story-viewport" data-slide="0" data-tone="paper">
+        <!-- Colour wipe + floating shapes (Spotify-style living background) -->
+        <div id="storyWipe" class="story-wipe" aria-hidden="true"></div>
+        <div class="story-bg-fx" aria-hidden="true">
+          <span class="fx-blob fx-1"></span>
+          <span class="fx-blob fx-2"></span>
+          <span class="fx-blob fx-3"></span>
+          <span class="fx-grain"></span>
+        </div>
+
+        <!-- Segmented Progress Bars -->
+        <div id="storyProgressBars" class="story-progress-bars"></div>
+
+        <!-- Top Controls Matching Reference #6 (<   Logo   Pause/Close) -->
+        <div class="story-top-bar">
+          <button id="btnStoryClose" class="story-minimal-btn" type="button" aria-label="К графикам" title="К графикам">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+
+          <div class="story-center-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path d="M20.665 3.717l-17.73 6.837c-1.21.486-1.203 1.161-.222 1.462l4.552 1.42 10.532-6.645c.498-.303.953-.14.579.192l-8.533 7.701h-.002l.002.001-.314 4.692c.46 0 .663-.211.921-.46l2.211-2.15 4.599 3.397c.848.467 1.457.227 1.668-.785l3.019-14.228c.309-1.239-.473-1.8-1.282-1.434z" fill="currentColor"/>
+            </svg>
+            <span id="storyHeaderTag" class="sr-only">TELEGRAM WRAPPED</span>
+          </div>
+
+          <div class="story-top-actions">
+            <button id="btnStoryPause" class="story-minimal-btn" type="button" aria-label="Пауза" title="Пауза">
+              <svg id="storyPauseSvg" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+              <svg id="storyPlaySvg" class="hidden" viewBox="0 0 24 24" fill="currentColor"><path d="M7 5v14l12-7L7 5Z"/></svg>
+            </button>
+            <button id="btnStoryToDash" class="story-minimal-pill" type="button">Сводка</button>
+          </div>
+        </div>
+
+        <!-- Tap Zones -->
+        <div id="tapZonePrev" class="story-tap-zone left" aria-hidden="true"></div>
+        <div id="tapZoneNext" class="story-tap-zone right" aria-hidden="true"></div>
+
+        <!-- Dynamic Zine Story Content -->
+        <div id="storySlideContent" class="story-slide-content"></div>
+      </div>
+
+      <button id="btnStoryNextDesktop" class="story-nav-arrow next" type="button" aria-label="Следующий слайд">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <script src="/static/parser.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

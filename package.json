@@ -1,0 +1,9 @@
+{
+  "name": "telegram-year-review",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "../.venv/bin/uvicorn backend.app:app --host 127.0.0.1 --port 8000 --reload",
+    "start": "../.venv/bin/uvicorn backend.app:app --host 127.0.0.1 --port 8000"
+  }
+}

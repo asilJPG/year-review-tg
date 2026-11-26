@@ -1,0 +1,13 @@
+.env
+*.session
+*.session-journal
+__pycache__/
+*.pyc
+.venv/
+venv/
+sessions/
+user_sessions/
+data/
+.DS_Store
+*.tmp
+.vercel/

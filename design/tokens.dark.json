@@ -1,0 +1,53 @@
+{
+  "_about": "Year Review design tokens, dark theme. Roles, not raw colours. Check: python3 contrast.py tokens.dark.json",
+  "color": {
+    "bg": "#111110",
+    "surface": "#1a1a19",
+    "surface-2": "#232321",
+    "border": "#30302d",
+    "border-strong": "#8a8a84",
+    "text": "#f2f2ee",
+    "text-muted": "#a8a8a0",
+    "text-subtle": "#8f8f88",
+    "accent": "#ff5a4f",
+    "accent-text": "#ff7a70",
+    "on-accent": "#161616",
+    "ink-bg": "#f2f2ee",
+    "on-ink": "#161616",
+    "lime": "#94f719",
+    "on-lime": "#161616",
+    "lilac": "#b1a2ff",
+    "yellow": "#ffd83d",
+    "danger": "#fb7185",
+    "focus": "#60a5fa"
+  },
+  "pairs": [
+    ["text", "bg"], ["text", "surface"], ["text", "surface-2"],
+    ["text-muted", "bg"], ["text-muted", "surface"], ["text-muted", "surface-2"],
+    ["text-subtle", "surface"],
+    ["accent-text", "surface"], ["accent-text", "surface-2"],
+    ["on-ink", "ink-bg"], ["on-lime", "lime"], ["on-accent", "accent"], ["on-accent", "yellow"], ["on-accent", "lilac"],
+    ["danger", "surface"],
+    ["border-strong", "surface", "ui"], ["focus", "surface", "ui"], ["focus", "bg", "ui"],
+    ["accent", "surface", "ui"], ["lilac", "surface-2", "ui"]
+  ],
+  "font": {
+    "sans": "\"SF Pro Display\", \"SF Pro Text\", system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif"
+  },
+  "type": {
+    "xs": {"size": 12, "line": 16, "weight": 600},
+    "sm": {"size": 14, "line": 20, "weight": 500},
+    "base": {"size": 16, "line": 24, "weight": 400},
+    "lg": {"size": 20, "line": 26, "weight": 700},
+    "xl": {"size": 32, "line": 36, "weight": 800},
+    "display": {"size": 56, "line": 56, "weight": 900}
+  },
+  "space": [0, 4, 8, 12, 16, 20, 24, 32, 48, 64],
+  "radius": {"sm": 10, "md": 14, "lg": 20, "xl": 28, "pill": 999},
+  "shadow": {
+    "card": "0 1px 0 rgba(22,22,22,.04), 0 6px 20px -12px rgba(22,22,22,.18)",
+    "hard": "4px 4px 0 #161616",
+    "pop": "0 24px 60px -20px rgba(22,22,22,.35)"
+  },
+  "motion": {"fast": "140ms", "base": "220ms", "slow": "420ms", "ease": "cubic-bezier(.22,1,.36,1)"}
+}

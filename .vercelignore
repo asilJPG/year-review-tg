@@ -1,0 +1,9 @@
+backend/
+sessions/
+user_sessions/
+design/
+requirements.txt
+package.json
+*.md
+.env
+.env.example
