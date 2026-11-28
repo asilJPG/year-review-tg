@@ -1622,6 +1622,16 @@ async function safeJson(res) {
   }
 }
 
+// Same-device login: hand the QR token to the Telegram app as a deep link (tg://login?token=…)
+function syncOpenTgLink(url) {
+  const a = $("btnOpenTgLogin");
+  if (!a) return;
+  const ok = typeof url === "string" && /^tg:\/\/login\?token=[A-Za-z0-9_-]+$/.test(url);
+  a.classList.toggle("hidden", !ok);
+  $("openTgHint").classList.toggle("hidden", !ok);
+  if (ok) a.setAttribute("href", url);
+}
+
 async function startQrLogin() {
   clearInterval(qrPollTimer);
   clearInterval(collectPollTimer);
@@ -1637,6 +1647,7 @@ async function startQrLogin() {
     currentQrId = data.qr_id;
     lastQrVersion = data.qr_version || 1;
     $("qrSvgWrap").innerHTML = data.qr_svg;
+    syncOpenTgLink(data.qr_url);
     $("qrStatusText").textContent = "Наведи камеру в Telegram";
     showQrState("qrDisplay");
 
@@ -1664,6 +1675,7 @@ async function pollQrStatus() {
       if (data.qr_svg && data.qr_version && data.qr_version !== lastQrVersion) {
         lastQrVersion = data.qr_version;
         $("qrSvgWrap").innerHTML = data.qr_svg;
+        syncOpenTgLink(data.qr_url);
       }
     } else if (data.status === "authorized") {
       clearInterval(qrPollTimer);

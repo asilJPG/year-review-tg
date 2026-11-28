@@ -2523,3 +2523,8 @@ html[data-theme="dark"] .wrapped-hero { border-color: var(--border); box-shadow:
   .sk-hero-img { animation: none !important; }
   .story-slide-exit { display: none; }
 }
+
+/* Same-device Telegram login link under the QR */
+#btnOpenTgLogin { text-decoration: none; }
+#btnOpenTgLogin svg { width: 16px; height: 16px; }
+.qr-open-hint { font-size: var(--fs-xs); color: var(--text-muted); max-width: 300px; margin-top: -6px; }

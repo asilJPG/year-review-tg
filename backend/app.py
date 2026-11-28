@@ -143,6 +143,7 @@ async def qr_start(
         return {
             "qr_id": pending.qr_id,
             "qr_svg": pending.qr_svg,
+            "qr_url": pending.qr_url,
             "qr_version": pending.qr_version,
             "status": pending.status,
         }
@@ -173,6 +174,7 @@ async def qr_status(
         "status": pending.status,
         "qr_version": pending.qr_version,
         "qr_svg": pending.qr_svg if pending.status == "waiting" else None,
+        "qr_url": pending.qr_url if pending.status == "waiting" else None,
         "error": pending.error,
         "user": pending.user_info,
     }
