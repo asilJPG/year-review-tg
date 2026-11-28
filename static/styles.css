@@ -2030,7 +2030,8 @@ html[data-theme="dark"] .processing-card { border-color: var(--border); box-shad
   display: grid;
   place-items: center;
 }
-.sk-polaroid-img img { width: 100%; height: 100%; object-fit: cover; }
+.sk-polaroid-img img,
+.sk-polaroid-img video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .sk-polaroid figcaption {
   margin-top: 6px;
   font-size: 0.72rem;
@@ -2043,6 +2044,50 @@ html[data-theme="dark"] .processing-card { border-color: var(--border); box-shad
   .sk-hero { width: 150px; height: 150px; }
   .wd-row { font-size: 2.4rem; }
 }
+
+
+/* ---------- Story card export (offscreen render) ---------- */
+.export-host {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 405px;
+  height: 720px;
+  pointer-events: none;
+  z-index: -1;
+}
+.story-viewport.story-export {
+  width: 405px !important;
+  height: 720px !important;
+  border-radius: 0;
+  box-shadow: none;
+}
+.story-export *,
+.story-export *::before,
+.story-export *::after {
+  animation: none !important;
+  transition: none !important;
+}
+.story-export .zine-draw-path { stroke-dashoffset: 0; }
+.story-export .story-slide-content { padding-top: 34px; padding-bottom: 40px; }
+.story-export .z-story-pill-btn,
+.story-export .story-cta-row,
+.story-export .js-share-slide,
+.story-export[data-slide="0"] .z-layer:last-child > span { visibility: hidden; }
+.story-export .fx-blob { filter: blur(30px); }
+.export-mark {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 16px;
+  z-index: 8;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  opacity: 0.55;
+}
+.z-story-pill-btn:disabled { opacity: 0.75; cursor: progress; }
 
 /* =========================================================
    4. Dashboard
@@ -2316,7 +2361,7 @@ html[data-theme="dark"] .wrapped-hero { border-color: var(--border); box-shadow:
 }
 .sg-card:hover { transform: translateY(-3px) rotate(-1deg); background: var(--surface-3); }
 .sg-thumb { width: 60px; height: 60px; object-fit: contain; }
-.sg-thumb.is-gif { width: 100%; height: 60px; object-fit: cover; border-radius: var(--r-sm); }
+.sg-thumb.is-gif { width: 100%; height: 60px; object-fit: cover; border-radius: var(--r-sm); display: block; }
 .sg-icon-fallback {
   width: 60px;
   height: 60px;

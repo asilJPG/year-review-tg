@@ -182,6 +182,17 @@ function safeImageSrc(url) {
   return typeof url === "string" && SAFE_DATA_IMAGE_RE.test(url) ? url : null;
 }
 
+const SAFE_DATA_VIDEO_RE = /^data:video\/mp4;base64,[A-Za-z0-9+/=]+$/;
+
+// GIF previews arrive either as a still image or as a small looping mp4
+function gifMediaHtml(url, cls, alt) {
+  if (typeof url === "string" && SAFE_DATA_VIDEO_RE.test(url)) {
+    return `<video class="${cls}" src="${url}" autoplay muted loop playsinline aria-label="${escapeHtml(alt)}"></video>`;
+  }
+  const img = safeImageSrc(url);
+  return img ? `<img class="${cls}" src="${img}" alt="${escapeHtml(alt)}" />` : null;
+}
+
 function avatarFor(name, idx = 0, avatarUrl = null) {
   const safeSrc = safeImageSrc(avatarUrl);
   if (safeSrc) {
@@ -443,12 +454,8 @@ function buildStoriesSlides(data) {
       ? `<img class="${cls}" src="${src}" alt="Стикер №${i + 1}" />`
       : `<div class="sk-fallback ${cls}">${stickerFallbackHtml(st)}</div>`;
   };
-  const gifVis = (gf, i) => {
-    const src = safeImageSrc(gf && gf.thumb_url);
-    return src
-      ? `<img src="${src}" alt="GIF №${i + 1}" />`
-      : `<div class="sk-fallback">${ICONS.filmPrism}</div>`;
-  };
+  const gifVis = (gf, i) =>
+    gifMediaHtml(gf && gf.thumb_url, "", `GIF №${i + 1}`) || `<div class="sk-fallback">${ICONS.filmPrism}</div>`;
   const st1 = topStickers[0];
   const stickerHeroHtml = st1
     ? `
@@ -791,11 +798,15 @@ function goToSlide(idx) {
     if (fill) fill.style.width = i < currentSlideIdx ? "100%" : "0%";
   }
 
+  const slideForShare = currentSlideIdx;
   container.querySelectorAll(".js-share-slide").forEach((btn) => {
-    btn.addEventListener("click", () => downloadWrappedPoster(lastReportData));
+    btn.addEventListener("click", () => exportStoryCards([slideForShare], btn));
   });
   const btnPng = $("btnStoryDownloadPng");
-  if (btnPng) btnPng.addEventListener("click", () => downloadWrappedPoster(lastReportData));
+  if (btnPng) {
+    btnPng.querySelector("span").textContent = `Скачать все ${TOTAL_SLIDES} карточек`;
+    btnPng.addEventListener("click", () => exportStoryCards(Array.from({ length: TOTAL_SLIDES }, (_, i) => i), btnPng));
+  }
   const btnDash = $("btnStoryOpenFullDash");
   if (btnDash) btnDash.addEventListener("click", closeStories);
 
@@ -946,6 +957,148 @@ function loadImageAsync(src) {
     img.onerror = () => resolve(null);
     img.src = safe;
   });
+}
+
+
+// =========================================================
+// STORY CARD EXPORT: every slide → 1080×1920 PNG (Stories format)
+// Rendered in the browser; html-to-image is loaded on demand only.
+// =========================================================
+const EXPORT_W = 405;
+const EXPORT_H = 720;
+let htmlToImageMod = null;
+let exportBusy = false;
+
+async function loadHtmlToImage() {
+  if (!htmlToImageMod) {
+    htmlToImageMod = await import("https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/+esm");
+  }
+  return htmlToImageMod;
+}
+
+function finalizeCountUps(root) {
+  root.querySelectorAll("[data-countup]").forEach((el) => {
+    const target = Number(el.getAttribute("data-countup") || "0");
+    const prefix = el.getAttribute("data-prefix") || "";
+    const suffix = el.getAttribute("data-suffix") || "";
+    el.textContent = `${prefix}${(Number.isFinite(target) ? target : 0).toLocaleString("ru-RU")}${suffix}`;
+  });
+}
+
+async function waitForMedia(root) {
+  const imgs = [...root.querySelectorAll("img")].map((img) =>
+    img.complete ? Promise.resolve() : new Promise((r) => { img.onload = img.onerror = r; })
+  );
+  const vids = [...root.querySelectorAll("video")].map((v) =>
+    new Promise((r) => {
+      if (v.readyState >= 2) return r();
+      v.addEventListener("loadeddata", r, { once: true });
+      v.addEventListener("error", r, { once: true });
+      setTimeout(r, 1500);
+    })
+  );
+  await Promise.all([...imgs, ...vids]);
+}
+
+function buildExportStage(host, idx, year) {
+  const theme = SLIDE_THEMES[idx] || SLIDE_THEMES[0];
+  host.innerHTML = `
+    <div class="story-viewport story-export" data-tone="${theme.tone}" data-slide="${idx}"
+         style="--slide-bg:${theme.bg};--b1:${theme.b1};--b2:${theme.b2};--b3:${theme.b3};">
+      <div class="story-bg-fx" aria-hidden="true">
+        <span class="fx-blob fx-1"></span><span class="fx-blob fx-2"></span><span class="fx-blob fx-3"></span>
+      </div>
+      <div class="story-slide-content">${cachedSlideHtmlList[idx] || ""}</div>
+      <div class="export-mark">TELEGRAM WRAPPED · ${year}</div>
+    </div>`;
+  const stage = host.firstElementChild;
+  const content = stage.querySelector(".story-slide-content");
+  splitHeadlineWords(content);
+  finalizeCountUps(content);
+  content.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+  return { stage, theme };
+}
+
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+async function exportStoryCards(indices, btn) {
+  if (exportBusy || !lastReportData || !cachedSlideHtmlList.length) return;
+  exportBusy = true;
+  const label = btn ? btn.querySelector("span") : null;
+  const prevLabel = label ? label.textContent : "";
+  const setLabel = (t) => { if (label) label.textContent = t; };
+  if (btn) btn.disabled = true;
+  const wasPaused = storyPaused;
+  if (!storyPaused) toggleStoryPause();
+
+  const host = document.createElement("div");
+  host.className = "export-host";
+  host.setAttribute("aria-hidden", "true");
+  document.body.appendChild(host);
+
+  try {
+    setLabel("Готовим карточки…");
+    const lib = await loadHtmlToImage();
+    const year = lastReportData.year;
+    const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+    const files = [];
+    for (let n = 0; n < indices.length; n++) {
+      const idx = indices[n];
+      setLabel(indices.length > 1 ? `Рисуем ${n + 1} из ${indices.length}…` : "Рисуем карточку…");
+      const { stage, theme } = buildExportStage(host, idx, year);
+      await waitForMedia(stage);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const opts = {
+        width: EXPORT_W,
+        height: EXPORT_H,
+        pixelRatio: 1080 / EXPORT_W,
+        backgroundColor: theme.bg,
+        cacheBust: false,
+        skipFonts: true,
+      };
+      if (isSafari) await lib.toBlob(stage, opts); // Safari paints foreignObject images only on the 2nd pass
+      const blob = await lib.toBlob(stage, opts);
+      if (blob) {
+        const name = `telegram-wrapped-${year}-${String(idx + 1).padStart(2, "0")}.png`;
+        files.push(new File([blob], name, { type: "image/png" }));
+      }
+    }
+    if (!files.length) throw new Error("Не удалось нарисовать карточки");
+
+    const isTouch = matchMedia("(pointer: coarse)").matches;
+    if (isTouch && navigator.canShare && navigator.canShare({ files })) {
+      setLabel("Открываем «Поделиться»…");
+      try {
+        await navigator.share({ files, title: `Telegram Wrapped ${year}` });
+      } catch (e) {
+        if (e && e.name !== "AbortError") files.forEach((f) => saveBlob(f, f.name));
+      }
+    } else {
+      for (const f of files) {
+        saveBlob(f, f.name);
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    }
+    setLabel(files.length > 1 ? `Готово: ${files.length} карточек` : "Готово");
+  } catch (err) {
+    console.error(err);
+    setLabel("Не получилось, попробуй ещё раз");
+  } finally {
+    host.remove();
+    exportBusy = false;
+    if (btn) btn.disabled = false;
+    setTimeout(() => setLabel(prevLabel), 2500);
+    if (!wasPaused && storyPaused) toggleStoryPause();
+  }
 }
 
 async function downloadWrappedPoster(data) {
@@ -1257,10 +1410,8 @@ function renderDashboard(data, autoOpenStories = true) {
   const gifsBlock = topGifs.length
     ? `<div class="sg-grid-3">
         ${topGifs.map((gf, i) => {
-          const src = safeImageSrc(gf.thumb_url);
-          const vis = src
-            ? `<img class="sg-thumb is-gif" src="${src}" alt="GIF ${i + 1}" />`
-            : `<div class="sg-icon-fallback">${ICONS.filmPrism}</div>`;
+          const vis = gifMediaHtml(gf.thumb_url, "sg-thumb is-gif", `GIF ${i + 1}`)
+            || `<div class="sg-icon-fallback">${ICONS.filmPrism}</div>`;
           return `<div class="sg-card">${vis}<span class="sg-count">#${i + 1} · ${gf.count.toLocaleString("ru-RU")}×</span></div>`;
         }).join("")}
       </div>`

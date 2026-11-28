@@ -46,10 +46,11 @@ logger = logging.getLogger("year_review.collector")
 # Larger chats (> 2,000 msgs/year) use 12 exact monthly boundary probes + 2 stratified
 # slices per active month (~34 RPCs instead of 200–500 RPCs), cutting RPC volume ~10x.
 FULL_SCAN_LIMIT = 2_000
-SAMPLES_PER_ACTIVE_MONTH = 2
+SAMPLES_PER_ACTIVE_MONTH = 1
+MAX_MEGA_SLICES = 8  # cap sampled pages per mega-chat; busiest months win
 GLOBAL_MAX_INFLIGHT_RPCS = 4
 MAX_CONCURRENT_CHATS = 4
-DEFAULT_MIN_RPC_INTERVAL_SEC = 0.22  # ~4.5 RPCs/sec steady pacing to avoid FloodWait
+DEFAULT_MIN_RPC_INTERVAL_SEC = 0.15  # ~6.5 RPCs/sec; pacer backs off automatically on FloodWait
 SAFETY_DEADLINE_SEC = 240.0
 
 WORD_RE = re.compile(r"[а-яёa-z]{3,}", re.IGNORECASE)
@@ -113,6 +114,27 @@ def _extract_words(text: Optional[str]) -> list[str]:
     return [w for w in WORD_RE.findall(cleaned) if w not in STOP_WORDS]
 
 
+GIF_VIDEO_MAX_BYTES = 700_000  # Telegram "GIFs" are mp4; small ones are shipped as looping video
+
+
+def _bytes_to_mp4_data_url(raw: Optional[bytes]) -> Optional[str]:
+    if not raw or len(raw) < 16 or raw[4:8] != b"ftyp":
+        return None
+    return f"data:video/mp4;base64,{base64.b64encode(raw).decode('ascii')}"
+
+
+def _stripped_thumb_data_url(thumbs) -> Optional[str]:
+    """Last resort: the tiny blurred inline preview every document carries."""
+    from telethon.utils import stripped_photo_to_jpg
+    for th in thumbs or []:
+        if isinstance(th, PhotoStrippedSize) and getattr(th, "bytes", None):
+            try:
+                return _bytes_to_image_data_url(stripped_photo_to_jpg(th.bytes))
+            except Exception:
+                return None
+    return None
+
+
 def _bytes_to_image_data_url(raw: Optional[bytes]) -> Optional[str]:
     if not raw or len(raw) < 16:
         return None
@@ -172,6 +194,18 @@ async def _download_doc_preview_data_url(
             if url:
                 return url
 
+        # GIFs are mp4 clips: ship small ones as a looping video (many have no still thumbnail at all)
+        if not is_sticker and mime == "video/mp4" and 0 < size <= GIF_VIDEO_MAX_BYTES:
+            if await pacer.wait_turn(deadline):
+                try:
+                    async with rpc_sem:
+                        raw = await asyncio.wait_for(client.download_media(doc, file=bytes), timeout=12.0)
+                    url = _bytes_to_mp4_data_url(raw if isinstance(raw, bytes) else None)
+                    if url:
+                        return url
+                except Exception as e:
+                    logger.warning("GIF video download failed for %s: %s", getattr(doc, "id", "?"), e)
+
         thumbs = getattr(doc, "thumbs", None) or []
         for th in thumbs:
             if isinstance(th, PhotoCachedSize) and getattr(th, "bytes", None):
@@ -186,19 +220,20 @@ async def _download_doc_preview_data_url(
                 if not isinstance(th, (PhotoPathSize, PhotoSizeEmpty, PhotoStrippedSize))
             ]
         if not candidates:
-            return None
+            return _stripped_thumb_data_url(thumbs)
 
         best_thumb = candidates[-1]
         if not await pacer.wait_turn(deadline):
-            return None
+            return _stripped_thumb_data_url(thumbs)
         async with rpc_sem:
             raw = await asyncio.wait_for(
                 client.download_media(doc, file=bytes, thumb=best_thumb),
                 timeout=8.0,
             )
-        return _bytes_to_image_data_url(raw if isinstance(raw, bytes) else None)
-    except Exception:
-        return None
+        return _bytes_to_image_data_url(raw if isinstance(raw, bytes) else None) or _stripped_thumb_data_url(thumbs)
+    except Exception as e:
+        logger.warning("Preview error for doc %s: %s", getattr(doc, "id", "?"), e)
+        return _stripped_thumb_data_url(getattr(doc, "thumbs", None))
 
 
 def _resolve_tz(tz_name: Optional[str]):
@@ -1089,7 +1124,7 @@ async def collect_year_review(
                                 if start_off is not None and end_offset is not None:
                                     probed_months, _ = await _probe_monthly_raw_counts(
                                         client, input_peer, month_bounds_utc, start_off, end_offset,
-                                        now_utc, rpc_sem, pacer, deadline, _notify_flood
+                                        now_utc, rpc_sem, pacer, max(deadline, time.monotonic() + 6.0), _notify_flood
                                     )
                                     if probed_months and sum(probed_months) > 0:
                                         exact_month_overrides = [round(mc * reg_ratio) for mc in probed_months]
@@ -1104,7 +1139,7 @@ async def collect_year_review(
                             if m_err:
                                 chat_incomplete = True
 
-                            sample_offsets: set[int] = set()
+                            month_slices: list[tuple[int, int]] = []
                             cur_hi = start_off
                             for m_idx in range(12):
                                 m_cnt = raw_month_counts[m_idx]
@@ -1113,10 +1148,16 @@ async def collect_year_review(
                                     rel_lo = max(100, lo - end_offset)
                                     rel_hi = max(rel_lo, cur_hi - end_offset - 100)
                                     for k in range(SAMPLES_PER_ACTIVE_MONTH):
-                                        pos = rel_lo + int(round(k * (rel_hi - rel_lo) / max(1, SAMPLES_PER_ACTIVE_MONTH - 1)))
+                                        if SAMPLES_PER_ACTIVE_MONTH == 1:
+                                            pos = (rel_lo + rel_hi) // 2  # middle of the month
+                                        else:
+                                            pos = rel_lo + int(round(k * (rel_hi - rel_lo) / (SAMPLES_PER_ACTIVE_MONTH - 1)))
                                         if pos >= 100:
-                                            sample_offsets.add(pos)
+                                            month_slices.append((m_cnt, pos))
                                 cur_hi = lo
+                            # Busiest months first, capped: hour/weekday shares need only a handful of pages
+                            month_slices.sort(reverse=True)
+                            sample_offsets: set[int] = {pos for _, pos in month_slices[:MAX_MEGA_SLICES]}
 
                             slice_tasks = [
                                 _rpc(
