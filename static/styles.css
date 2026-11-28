@@ -2617,3 +2617,29 @@ html[data-theme="dark"] .wrapped-hero { border-color: var(--border); box-shadow:
   font-variant-numeric: tabular-nums;
   min-height: 1.4em;
 }
+
+/* Background exact pass banner */
+.refine-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin-bottom: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.45;
+  animation: fadeUp var(--t-base) var(--ease) both;
+}
+.refine-dot {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--lime);
+  animation: pulseDot 1.6s var(--ease) infinite;
+}
+.refine-banner[data-tone="done"] .refine-dot { animation: none; background: var(--lime); }
+.refine-banner[data-tone="done"] { border-color: var(--lime); }

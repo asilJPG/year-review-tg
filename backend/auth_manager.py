@@ -150,6 +150,11 @@ class AuthSession:
     collect_result: Optional[dict] = None
     collect_error: Optional[str] = None
     collect_task: Optional[asyncio.Task] = None
+    # Background exact pass over the big (sampled) chats after the fast result is shown
+    refine_status: str = "idle"  # idle | running | done | error
+    refine_progress: dict = field(default_factory=dict)
+    refine_task: Optional[asyncio.Task] = None
+    result_version: int = 0
 
 
 class AuthManager:
@@ -579,6 +584,58 @@ class AuthManager:
                     pending.status = "2fa_required"
                 raise
 
+    async def _cancel_refine(self, sess: "AuthSession") -> None:
+        if sess.refine_task and not sess.refine_task.done():
+            sess.refine_task.cancel()
+            try:
+                await sess.refine_task
+            except (asyncio.CancelledError, Exception):
+                pass
+        sess.refine_status = "idle"
+
+    def _maybe_start_refine(self, sess: "AuthSession", year: int, tz_name: str) -> None:
+        """If the shown result still has sampled chats, read them in full in the background."""
+        summary = (sess.collect_result or {}).get("summary", {})
+        if summary.get("sampled_mega_chats", 0) <= 0:
+            return
+        if sess.refine_task and not sess.refine_task.done():
+            return
+
+        def _on_progress(prog: dict):
+            sess.refine_progress = prog
+
+        async def _refine():
+            sess.refine_status = "running"
+            sess.refine_progress = {}
+            try:
+                if not sess.client.is_connected():
+                    await sess.client.connect()
+                ckpt = self._load_chat_checkpoint(sess.session_key, year, tz_name)
+                result = await collect_year_review(
+                    sess.client,
+                    year=year,
+                    tz_name=tz_name,
+                    progress_cb=_on_progress,
+                    checkpoint_store=ckpt,
+                    save_checkpoint_cb=lambda c: self._save_chat_checkpoint(sess.session_key, year, tz_name, c),
+                    exact=True,
+                )
+                if result.get("summary", {}).get("incomplete_chats", 0) == 0:
+                    self._save_cached_result(sess.session_key, year, tz_name, result)
+                result["refined"] = True
+                sess.collect_result = result
+                sess.result_version += 1
+                sess.refine_status = "done"
+            except asyncio.CancelledError:
+                sess.refine_status = "idle"
+                raise
+            except Exception as e:
+                logger.exception("Exact refine pass failed")
+                sess.refine_status = "error"
+                sess.refine_progress = {"error": str(e)}
+
+        sess.refine_task = asyncio.create_task(_refine())
+
     async def start_collection(
         self,
         browser_token: Optional[str],
@@ -591,6 +648,8 @@ class AuthManager:
             raise PermissionError("Сессия не авторизована")
 
         async with self._get_lock(sess.session_key):
+            if force:
+                await self._cancel_refine(sess)
             if sess.collect_status == "running":
                 if not force:
                     return sess
@@ -606,6 +665,8 @@ class AuthManager:
                 if cached:
                     sess.collect_result = cached
                     sess.collect_status = "done"
+                    sess.result_version += 1
+                    self._maybe_start_refine(sess, year, tz_name)
                     sess.collect_progress = {
                         "dialogs_done": 1,
                         "dialogs_total": 1,
@@ -648,6 +709,8 @@ class AuthManager:
                         result["from_cache"] = False
                     sess.collect_result = result
                     sess.collect_status = "done"
+                    sess.result_version += 1
+                    self._maybe_start_refine(sess, year, tz_name)
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:
@@ -669,6 +732,7 @@ class AuthManager:
         async with lock:
             sess = self.sessions.pop(session_key, None)
             if sess:
+                await self._cancel_refine(sess)
                 if sess.collect_task and not sess.collect_task.done():
                     sess.collect_task.cancel()
                     try:
@@ -696,6 +760,8 @@ class AuthManager:
             except Exception:
                 pass
         for sess in self.sessions.values():
+            if sess.refine_task and not sess.refine_task.done():
+                sess.refine_task.cancel()
             if sess.collect_task and not sess.collect_task.done():
                 sess.collect_task.cancel()
             try:

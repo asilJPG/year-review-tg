@@ -54,6 +54,7 @@ GLOBAL_MAX_INFLIGHT_RPCS = 4
 MAX_CONCURRENT_CHATS = 4
 DEFAULT_MIN_RPC_INTERVAL_SEC = 0.15  # ~6.5 RPCs/sec; pacer backs off automatically on FloodWait
 SAFETY_DEADLINE_SEC = 420.0
+EXACT_DEADLINE_SEC = 900.0  # background exact pass: reads every message of the big chats
 
 WORD_RE = re.compile(r"[а-яёa-z]{3,}", re.IGNORECASE)
 URL_MENTION_RE = re.compile(r"(?:https?://\S+|www\.\S+|t\.me/\S+|@\w+)", re.IGNORECASE)
@@ -726,9 +727,15 @@ async def collect_year_review(
     checkpoint_store: Optional[dict] = None,
     save_checkpoint_cb: Optional[Callable[[dict], None]] = None,
     min_rpc_interval: float = DEFAULT_MIN_RPC_INTERVAL_SEC,
+    exact: bool = False,
 ) -> dict:
+    """exact=False: fast pass (big chats sampled). exact=True: every chat is read in full.
+
+    Chats read in full are cached with their newest message id; later runs only fetch
+    messages newer than that, so repeated runs are fast and give identical numbers.
+    """
     t0 = time.monotonic()
-    deadline = t0 + SAFETY_DEADLINE_SEC
+    deadline = t0 + (EXACT_DEADLINE_SEC if exact else SAFETY_DEADLINE_SEC)
 
     client.flood_sleep_threshold = 10
     if getattr(client, "session", None) is not None:
@@ -959,7 +966,12 @@ async def collect_year_review(
 
         # Check resumable per-chat checkpoint cache first (0 RPCs if top_msg_id unchanged!)
         cached_entry = cached_chats.get(uid_str)
-        if cached_entry and top_msg_id > 0 and cached_entry.get("top_msg_id") == top_msg_id:
+        if (
+            cached_entry
+            and top_msg_id > 0
+            and cached_entry.get("top_msg_id") == top_msg_id
+            and (not exact or cached_entry.get("exact"))
+        ):
             for did, emoji_val in (cached_entry.get("sticker_emojis") or {}).items():
                 state["sticker_meta"].setdefault(did, {"emoji": emoji_val, "doc": None})
             for did in (cached_entry.get("gif_ids") or []):
@@ -1116,208 +1128,275 @@ async def collect_year_review(
         exact_regular_total: Optional[int] = None
         exact_month_overrides: Optional[list[int]] = None
 
-        # First page of EVERY chat is requested right away (the pacer queues them fairly), so the
-        # many small chats finish in the first seconds instead of waiting behind deep scans of big ones.
-        pre_r0, pre_err0, pre_timed_out = None, True, False
-        if time.monotonic() >= deadline:
-            pre_timed_out = True
-        else:
-            pre_r0, pre_err0 = await _rpc(
-                client,
-                functions.messages.GetHistoryRequest(
-                    peer=input_peer,
-                    offset_id=0,
-                    offset_date=None if is_current_or_future_end else end_utc,
-                    add_offset=0,
-                    limit=100,
-                    max_id=0,
-                    min_id=0,
-                    hash=0,
-                ),
-                rpc_sem,
-                pacer,
-                deadline,
-                on_flood=_notify_flood,
-            )
-        pre_msgs = getattr(pre_r0, "messages", None) or []
-        pre_hit_start = bool(pre_msgs) and (_as_utc(getattr(pre_msgs[-1], "date", None)) or start_utc) < start_utc
-        needs_deep = len(pre_msgs) == 100 and not pre_hit_start
-        eta.step(uid_str)  # first page done
+        # Incremental top-up: this chat was already read in full earlier -> fetch only newer messages
+        topup_entry = None
+        if (
+            cached_entry
+            and cached_entry.get("exact")
+            and cached_entry.get("last_msg_id")
+            and top_msg_id > int(cached_entry["last_msg_id"])
+        ):
+            topup_entry = cached_entry
+        newest_seen_id = 0
 
-        # Size probe (1 request) also happens up front, so the ETA knows every chat's cost early
-        pre_probe = None
-        if needs_deep and not pre_timed_out:
-            eta.mark_unknown(uid_str)
-            pre_probe = await _probe_offset_at(
-                client, input_peer, start_utc, now_utc, rpc_sem, pacer, deadline, _notify_flood
-            )
-            p_off = pre_probe[0]
-            p_end = 0 if is_current_or_future_end else getattr(pre_r0, "offset_id_offset", None)
-            if p_off is not None and p_end is not None:
-                raw_est = max(len(pre_msgs), p_off - p_end)
-                cost = (-(-max(0, raw_est - len(pre_msgs)) // 100)) if raw_est <= FULL_SCAN_LIMIT else 21
-            else:
-                cost = 20  # size unknown: assume a medium full scan
-            eta.set(uid_str, cost)
-        elif not needs_deep:
-            eta.set(uid_str, 0)
+        if topup_entry is not None:
+            e = topup_entry
+            sample_sent = int(e["c_sent"])
+            sample_recv = int(e["c_received"])
+            c_media = dict(e["c_media"])
+            c_hour = list(e["c_hour"])
+            c_weekday = list(e["c_weekday"])
+            c_month = list(e["c_month"])
+            c_day = dict(e["c_day"])
+            c_out_ts = list(e["c_out_ts"])
+            c_words = dict(e["c_words"])
+            c_stickers_out = dict(e["c_stickers_out"])
+            c_stickers_all = dict(e["c_stickers_all"])
+            c_sticker_emojis.update(e.get("sticker_emojis") or {})
+            c_gifs_out = dict(e["c_gifs_out"])
+            c_gifs_all = dict(e["c_gifs_all"])
+            c_media_refs.update({k: int(v) for k, v in (e.get("media_refs") or {}).items()})
+            c_call_count = int(e.get("c_call_count", 0))
+            c_call_seconds = int(e.get("c_call_seconds", 0))
+            c_video_calls = int(e.get("c_video_calls", 0))
+            c_missed_calls = int(e.get("c_missed_calls", 0))
+            for did, emoji_val in c_sticker_emojis.items():
+                state["sticker_meta"].setdefault(did, {"emoji": emoji_val, "doc": None})
+            for did in c_gifs_all:
+                state["gif_meta"].setdefault(did, {"doc": None})
+            for did, mid in c_media_refs.items():
+                state["media_refs"].setdefault(did, (user.id, int(mid)))
 
-        # Only chats that need more pages compete for the deep-scan slots
-        async with (chat_sem if needs_deep else contextlib.nullcontext()):
-            if pre_timed_out:
-                chat_incomplete = True
-            else:
-                r0, err0 = pre_r0, pre_err0
-                if err0:
+            last_known = int(e["last_msg_id"])
+            newest_seen_id = last_known
+            offset_id = 0
+            eta.set(uid_str, 1)
+            while True:
+                rn, err_n = await _rpc(
+                    client,
+                    functions.messages.GetHistoryRequest(
+                        peer=input_peer,
+                        offset_id=offset_id,
+                        offset_date=None,
+                        add_offset=0,
+                        limit=100,
+                        max_id=0,
+                        min_id=last_known,
+                        hash=0,
+                    ),
+                    rpc_sem,
+                    pacer,
+                    deadline,
+                    on_flood=_notify_flood,
+                )
+                if err_n:
                     chat_incomplete = True
-                msgs0 = getattr(r0, "messages", None) or []
-                if msgs0:
-                    end_offset = 0 if is_current_or_future_end else getattr(r0, "offset_id_offset", None)
-                    hit_start = _ingest_messages(msgs0)
+                    break
+                mn = [m for m in (getattr(rn, "messages", None) or []) if getattr(m, "id", 0) > last_known]
+                if not mn:
+                    break
+                newest_seen_id = max(newest_seen_id, max(m.id for m in mn))
+                _ingest_messages(mn)
+                if len(mn) < 100:
+                    break
+                offset_id = mn[-1].id
+        else:
+            # First page of EVERY chat is requested right away (the pacer queues them fairly), so the
+            # many small chats finish in the first seconds instead of waiting behind deep scans of big ones.
+            pre_r0, pre_err0, pre_timed_out = None, True, False
+            if time.monotonic() >= deadline:
+                pre_timed_out = True
+            else:
+                pre_r0, pre_err0 = await _rpc(
+                    client,
+                    functions.messages.GetHistoryRequest(
+                        peer=input_peer,
+                        offset_id=0,
+                        offset_date=None if is_current_or_future_end else end_utc,
+                        add_offset=0,
+                        limit=100,
+                        max_id=0,
+                        min_id=0,
+                        hash=0,
+                    ),
+                    rpc_sem,
+                    pacer,
+                    deadline,
+                    on_flood=_notify_flood,
+                )
+            pre_msgs = getattr(pre_r0, "messages", None) or []
+            newest_seen_id = max((getattr(m, "id", 0) for m in pre_msgs), default=0)
+            pre_hit_start = bool(pre_msgs) and (_as_utc(getattr(pre_msgs[-1], "date", None)) or start_utc) < start_utc
+            needs_deep = len(pre_msgs) == 100 and not pre_hit_start
+            eta.step(uid_str)  # first page done
 
-                    if not hit_start and len(msgs0) == 100:
-                        start_off, err_s = pre_probe if pre_probe is not None else await _probe_offset_at(
-                            client, input_peer, start_utc, now_utc, rpc_sem, pacer, deadline, _notify_flood
-                        )
-                        if err_s:
-                            chat_incomplete = True
+            # Size probe (1 request) also happens up front, so the ETA knows every chat's cost early
+            pre_probe = None
+            if needs_deep and not pre_timed_out:
+                eta.mark_unknown(uid_str)
+                pre_probe = await _probe_offset_at(
+                    client, input_peer, start_utc, now_utc, rpc_sem, pacer, deadline, _notify_flood
+                )
+                p_off = pre_probe[0]
+                p_end = 0 if is_current_or_future_end else getattr(pre_r0, "offset_id_offset", None)
+                if p_off is not None and p_end is not None:
+                    raw_est = max(len(pre_msgs), p_off - p_end)
+                    cost = (-(-max(0, raw_est - len(pre_msgs)) // 100)) if (exact or raw_est <= FULL_SCAN_LIMIT) else 21
+                else:
+                    cost = 20  # size unknown: assume a medium full scan
+                eta.set(uid_str, cost)
+            elif not needs_deep:
+                eta.set(uid_str, 0)
 
-                        exact_raw_count: Optional[int] = None
-                        if start_off is not None and end_offset is not None:
-                            exact_raw_count = max(len(msgs0), start_off - end_offset)
+            # Only chats that need more pages compete for the deep-scan slots
+            async with (chat_sem if needs_deep else contextlib.nullcontext()):
+                if pre_timed_out:
+                    chat_incomplete = True
+                else:
+                    r0, err0 = pre_r0, pre_err0
+                    if err0:
+                        chat_incomplete = True
+                    msgs0 = getattr(r0, "messages", None) or []
+                    if msgs0:
+                        end_offset = 0 if is_current_or_future_end else getattr(r0, "offset_id_offset", None)
+                        hit_start = _ingest_messages(msgs0)
 
-                        if exact_raw_count is None or exact_raw_count <= FULL_SCAN_LIMIT:
-                            last_id = msgs0[-1].id
-                            while True:
-                                if time.monotonic() >= deadline:
-                                    chat_incomplete = True
-                                    break
-                                rn, err_n = await _rpc(
-                                    client,
-                                    functions.messages.GetHistoryRequest(
-                                        peer=input_peer,
-                                        offset_id=last_id,
-                                        offset_date=None,
-                                        add_offset=0,
-                                        limit=100,
-                                        max_id=0,
-                                        min_id=0,
-                                        hash=0,
-                                    ),
-                                    rpc_sem,
-                                    pacer,
-                                    deadline,
-                                    on_flood=_notify_flood,
-                                )
-                                if err_n:
-                                    chat_incomplete = True
-                                    break
-                                mn = getattr(rn, "messages", None) or []
-                                if not mn:
-                                    break
-                                eta.step(uid_str)
-                                if _ingest_messages(mn) or len(mn) < 100:
-                                    break
-                                last_id = mn[-1].id
-
-                            sample_reg = sample_sent + sample_recv
-                            if chat_incomplete and exact_raw_count and sample_reg > 0 and 0 < raw_in_range < exact_raw_count:
-                                reg_ratio = sample_reg / raw_in_range
-                                exact_regular_total = max(sample_reg, round(exact_raw_count * reg_ratio))
-                                scale = exact_regular_total / sample_reg
-                                if start_off is not None and end_offset is not None:
-                                    probed_months, _ = await _probe_monthly_raw_counts(
-                                        client, input_peer, month_bounds_utc, start_off, end_offset,
-                                        now_utc, rpc_sem, pacer, max(deadline, time.monotonic() + 6.0), _notify_flood
-                                    )
-                                    if probed_months and sum(probed_months) > 0:
-                                        exact_month_overrides = [round(mc * reg_ratio) for mc in probed_months]
-                        else:
-                            # Mega-chat (> 2,000 msgs): 12 exact monthly boundaries + 2 slices per active month
-                            chat_sampled = True
-                            anchor_id = msgs0[0].id
-                            raw_month_counts, m_err = await _probe_monthly_raw_counts(
-                                client, input_peer, month_bounds_utc, start_off, end_offset,
-                                now_utc, rpc_sem, pacer, deadline, _notify_flood
+                        if not hit_start and len(msgs0) == 100:
+                            start_off, err_s = pre_probe if pre_probe is not None else await _probe_offset_at(
+                                client, input_peer, start_utc, now_utc, rpc_sem, pacer, deadline, _notify_flood
                             )
-                            if m_err:
+                            if err_s:
                                 chat_incomplete = True
 
-                            month_slices: list[tuple[int, int]] = []
-                            cur_hi = start_off
-                            for m_idx in range(12):
-                                m_cnt = raw_month_counts[m_idx]
-                                lo = cur_hi - m_cnt
-                                if m_cnt > 0:
-                                    rel_lo = max(100, lo - end_offset)
-                                    rel_hi = max(rel_lo, cur_hi - end_offset - 100)
-                                    for k in range(SAMPLES_PER_ACTIVE_MONTH):
-                                        if SAMPLES_PER_ACTIVE_MONTH == 1:
-                                            pos = (rel_lo + rel_hi) // 2  # middle of the month
-                                        else:
-                                            pos = rel_lo + int(round(k * (rel_hi - rel_lo) / (SAMPLES_PER_ACTIVE_MONTH - 1)))
-                                        if pos >= 100:
-                                            month_slices.append((m_cnt, pos))
-                                cur_hi = lo
-                            # Busiest months first, capped: hour/weekday shares need only a handful of pages
-                            month_slices.sort(reverse=True)
-                            sample_offsets: set[int] = {pos for _, pos in month_slices[:MAX_MEGA_SLICES]}
+                            exact_raw_count: Optional[int] = None
+                            if start_off is not None and end_offset is not None:
+                                exact_raw_count = max(len(msgs0), start_off - end_offset)
 
-                            slice_tasks = [
-                                _rpc(
+                            if exact or exact_raw_count is None or exact_raw_count <= FULL_SCAN_LIMIT:
+                                last_id = msgs0[-1].id
+                                while True:
+                                    if time.monotonic() >= deadline:
+                                        chat_incomplete = True
+                                        break
+                                    rn, err_n = await _rpc(
+                                        client,
+                                        functions.messages.GetHistoryRequest(
+                                            peer=input_peer,
+                                            offset_id=last_id,
+                                            offset_date=None,
+                                            add_offset=0,
+                                            limit=100,
+                                            max_id=0,
+                                            min_id=0,
+                                            hash=0,
+                                        ),
+                                        rpc_sem,
+                                        pacer,
+                                        deadline,
+                                        on_flood=_notify_flood,
+                                    )
+                                    if err_n:
+                                        chat_incomplete = True
+                                        break
+                                    mn = getattr(rn, "messages", None) or []
+                                    if not mn:
+                                        break
+                                    eta.step(uid_str)
+                                    if _ingest_messages(mn) or len(mn) < 100:
+                                        break
+                                    last_id = mn[-1].id
+
+                                sample_reg = sample_sent + sample_recv
+                                if chat_incomplete and exact_raw_count and sample_reg > 0 and 0 < raw_in_range < exact_raw_count:
+                                    reg_ratio = sample_reg / raw_in_range
+                                    exact_regular_total = max(sample_reg, round(exact_raw_count * reg_ratio))
+                                    scale = exact_regular_total / sample_reg
+                                    if start_off is not None and end_offset is not None:
+                                        probed_months, _ = await _probe_monthly_raw_counts(
+                                            client, input_peer, month_bounds_utc, start_off, end_offset,
+                                            now_utc, rpc_sem, pacer, max(deadline, time.monotonic() + 6.0), _notify_flood
+                                        )
+                                        if probed_months and sum(probed_months) > 0:
+                                            exact_month_overrides = [round(mc * reg_ratio) for mc in probed_months]
+                            else:
+                                # Mega-chat (> 2,000 msgs): 12 exact monthly boundaries + 2 slices per active month
+                                chat_sampled = True
+                                anchor_id = msgs0[0].id
+                                raw_month_counts, m_err = await _probe_monthly_raw_counts(
+                                    client, input_peer, month_bounds_utc, start_off, end_offset,
+                                    now_utc, rpc_sem, pacer, deadline, _notify_flood
+                                )
+                                if m_err:
+                                    chat_incomplete = True
+
+                                # Date-anchored slices: the page just before the middle of each of the busiest
+                                # months. Unlike message-offset slices these land on the same messages every run,
+                                # so repeated runs give the same numbers (only the current month moves).
+                                busiest = [m for m in sorted(range(12), key=lambda i: raw_month_counts[i], reverse=True)
+                                           if raw_month_counts[m] > 0][:MAX_MEGA_SLICES]
+                                sample_dates: list[datetime] = []
+                                for m_idx in sorted(busiest):
+                                    lo_b = month_bounds_utc[m_idx]
+                                    hi_b = min(month_bounds_utc[m_idx + 1], now_utc)
+                                    if hi_b > lo_b:
+                                        mid = lo_b + (hi_b - lo_b) / 2
+                                        sample_dates.append(mid.replace(minute=0, second=0, microsecond=0))
+
+                                slice_tasks = [
+                                    _rpc(
+                                        client,
+                                        functions.messages.GetHistoryRequest(
+                                            peer=input_peer,
+                                            offset_id=0,
+                                            offset_date=d,
+                                            add_offset=0,
+                                            limit=100,
+                                            max_id=0,
+                                            min_id=0,
+                                            hash=0,
+                                        ),
+                                        rpc_sem,
+                                        pacer,
+                                        deadline,
+                                        on_flood=_notify_flood,
+                                    )
+                                    for d in sample_dates
+                                ]
+                                cal_task = _rpc(
                                     client,
-                                    functions.messages.GetHistoryRequest(
+                                    functions.messages.GetSearchResultsCalendarRequest(
                                         peer=input_peer,
-                                        offset_id=anchor_id,
-                                        offset_date=None,
-                                        add_offset=max(0, off - 1),
-                                        limit=100,
-                                        max_id=0,
-                                        min_id=0,
-                                        hash=0,
+                                        filter=InputMessagesFilterPhotoVideo(),
+                                        offset_id=0,
+                                        offset_date=end_utc,
                                     ),
                                     rpc_sem,
                                     pacer,
                                     deadline,
                                     on_flood=_notify_flood,
                                 )
-                                for off in sorted(sample_offsets)
-                            ]
-                            cal_task = _rpc(
-                                client,
-                                functions.messages.GetSearchResultsCalendarRequest(
-                                    peer=input_peer,
-                                    filter=InputMessagesFilterPhotoVideo(),
-                                    offset_id=0,
-                                    offset_date=end_utc,
-                                ),
-                                rpc_sem,
-                                pacer,
-                                deadline,
-                                on_flood=_notify_flood,
-                            )
-                            results = await asyncio.gather(*slice_tasks, cal_task)
-                            for sl, sl_err in results[:-1]:
-                                if sl_err:
-                                    chat_incomplete = True
-                                elif sl and getattr(sl, "messages", None):
-                                    _ingest_messages(sl.messages, count_days=True)
+                                results = await asyncio.gather(*slice_tasks, cal_task)
+                                for sl, sl_err in results[:-1]:
+                                    if sl_err:
+                                        chat_incomplete = True
+                                    elif sl and getattr(sl, "messages", None):
+                                        _ingest_messages(sl.messages, count_days=True)
 
-                            cal_res, _ = results[-1]
-                            if cal_res and getattr(cal_res, "periods", None):
-                                for p in cal_res.periods:
-                                    p_dt = _as_utc(getattr(p, "date", None))
-                                    if p_dt and start_utc <= p_dt < end_utc:
-                                        d_key = p_dt.astimezone(tz_local).strftime("%Y-%m-%d")
-                                        c_day[d_key] = max(c_day.get(d_key, 0), getattr(p, "count", 1) or 1)
+                                cal_res, _ = results[-1]
+                                if cal_res and getattr(cal_res, "periods", None):
+                                    for p in cal_res.periods:
+                                        p_dt = _as_utc(getattr(p, "date", None))
+                                        if p_dt and start_utc <= p_dt < end_utc:
+                                            d_key = p_dt.astimezone(tz_local).strftime("%Y-%m-%d")
+                                            c_day[d_key] = max(c_day.get(d_key, 0), getattr(p, "count", 1) or 1)
 
-                            sample_reg = sample_sent + sample_recv
-                            if exact_raw_count and sample_reg > 0 and raw_in_range > 0:
-                                reg_ratio = sample_reg / raw_in_range
-                                exact_regular_total = max(sample_reg, round(exact_raw_count * reg_ratio))
-                                scale = exact_regular_total / sample_reg
-                                if sum(raw_month_counts) > 0:
-                                    exact_month_overrides = [round(mc * reg_ratio) for mc in raw_month_counts]
+                                sample_reg = sample_sent + sample_recv
+                                if exact_raw_count and sample_reg > 0 and raw_in_range > 0:
+                                    reg_ratio = sample_reg / raw_in_range
+                                    exact_regular_total = max(sample_reg, round(exact_raw_count * reg_ratio))
+                                    scale = exact_regular_total / sample_reg
+                                    if sum(raw_month_counts) > 0:
+                                        exact_month_overrides = [round(mc * reg_ratio) for mc in raw_month_counts]
 
         c_extra_min = 0.0
         if exact_regular_total is not None and scale > 1.0:
@@ -1347,6 +1426,8 @@ async def collect_year_review(
             cached_chats[uid_str] = {
                 "top_msg_id": top_msg_id,
                 "sampled": chat_sampled,
+                "exact": not chat_sampled,
+                "last_msg_id": max(newest_seen_id, top_msg_id if not chat_sampled else 0),
                 "c_sent": c_sent,
                 "c_received": c_received,
                 "c_total": c_total,
@@ -1406,7 +1487,8 @@ async def collect_year_review(
     eta.set("__dialogs__", 0)
     for u, _, top_id in user_dialogs:
         ce = cached_chats.get(str(u.id))
-        eta.set(str(u.id), 0 if (ce and top_id > 0 and ce.get("top_msg_id") == top_id) else 1)
+        hit = ce and top_id > 0 and ce.get("top_msg_id") == top_id and (not exact or ce.get("exact"))
+        eta.set(str(u.id), 0 if hit else 1)
     ticker = asyncio.create_task(_eta_ticker()) if raw_progress_cb else None
     try:
         if user_dialogs:

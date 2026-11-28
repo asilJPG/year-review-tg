@@ -287,7 +287,7 @@ async def collect_start(
 
 
 @app.get("/api/collect/status")
-async def collect_status(yr_token: Optional[str] = Cookie(default=None)):
+async def collect_status(have: int = -1, yr_token: Optional[str] = Cookie(default=None)):
     raw_token = unsign_cookie_value(yr_token)
     sess = await auth_manager.restore_by_token(raw_token)
     if not sess:
@@ -296,7 +296,10 @@ async def collect_status(yr_token: Optional[str] = Cookie(default=None)):
         "collect_status": sess.collect_status,
         "progress": sess.collect_progress,
         "error": sess.collect_error,
-        "result": sess.collect_result if sess.collect_status == "done" else None,
+        "result": sess.collect_result if (sess.collect_status == "done" and have != sess.result_version) else None,
+        "result_version": sess.result_version,
+        "refine_status": sess.refine_status,
+        "refine_progress": sess.refine_progress,
     }
 
 

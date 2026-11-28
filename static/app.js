@@ -1726,6 +1726,7 @@ $("form2fa").addEventListener("submit", async (e) => {
 
 async function startCollection(force = false, isAutoResume = false) {
   clearInterval(collectPollTimer);
+  stopRefineWatch();
   if (!isAutoResume) autoResumeLeft = 2;
   closeStories();
   $("qrError").classList.add("hidden");
@@ -1764,7 +1765,8 @@ async function startCollection(force = false, isAutoResume = false) {
 // Honest remaining-time label: a rounded-up range from requests left / measured speed.
 // Before every chat's size is known we say so instead of guessing.
 let etaShownHigh = null;
-function formatEta(p) {
+const refineEtaMemo = { high: null };
+function formatEta(p, memo) {
   if (!p) return "";
   if (p.flood_wait_sec > 0) return `Telegram попросил паузу · ${p.flood_wait_sec} сек`;
   if (!p.eta_ready || p.eta_sec == null) return "Оцениваем оставшееся время…";
@@ -1773,13 +1775,78 @@ function formatEta(p) {
   let lo = Math.max(5, Math.floor((sec * 0.85) / 5) * 5);
   let hi = Math.ceil((sec * 1.3) / 5) * 5;
   // Do not let the upper bound creep up from tick to tick by small jitter
-  if (etaShownHigh != null && hi > etaShownHigh && hi - etaShownHigh < 20) hi = etaShownHigh;
-  etaShownHigh = hi;
+  const prevHigh = memo ? memo.high : etaShownHigh;
+  if (prevHigh != null && hi > prevHigh && hi - prevHigh < 20) hi = prevHigh;
+  if (memo) memo.high = hi; else etaShownHigh = hi;
   if (hi < 60) return `Осталось ≈ ${lo}–${hi} сек`;
   const mLo = Math.max(1, Math.floor(lo / 60));
   const mHi = Math.max(mLo + 1, Math.ceil(hi / 60));
   return `Осталось ≈ ${mLo}–${mHi} мин`;
 }
+
+// --- Background exact pass: big chats are re-read in full, then the dashboard updates itself ---
+let refinePollTimer = null;
+let shownResultVersion = 0;
+
+function stopRefineWatch() {
+  clearInterval(refinePollTimer);
+  refinePollTimer = null;
+}
+
+function showRefineBanner(text, tone) {
+  const el = $("refineBanner");
+  if (!el) return;
+  if (!text) { el.classList.add("hidden"); return; }
+  el.dataset.tone = tone || "busy";
+  el.querySelector(".refine-text").textContent = text;
+  el.classList.remove("hidden");
+}
+
+function refineLabel(prog) {
+  const eta = formatEta(prog || {}, refineEtaMemo);
+  const done = prog?.dialogs_done || 0;
+  const total = prog?.dialogs_total || 0;
+  const part = total ? ` · ${done} из ${total} чатов` : "";
+  return `Уточняем крупные чаты до точных цифр${part}. ${eta}`;
+}
+
+function startRefineWatch(data) {
+  stopRefineWatch();
+  shownResultVersion = data.result_version || 0;
+  const sampled = data.result?.summary?.sampled_mega_chats || 0;
+  if (data.refine_status !== "running" && !(sampled > 0 && data.refine_status !== "error")) {
+    showRefineBanner(null);
+    return;
+  }
+  refineEtaMemo.high = null;
+  showRefineBanner(refineLabel(data.refine_progress), "busy");
+  refinePollTimer = setInterval(async () => {
+    try {
+      const res = await apiFetch(`/api/collect/status?have=${shownResultVersion}`, {}, 15000);
+      if (!res.ok) return;
+      const d = await safeJson(res);
+      if (d.result && d.result_version !== shownResultVersion) {
+        shownResultVersion = d.result_version;
+        renderDashboard(d.result, false); // stories keep running if open; next open uses new numbers
+        if (d.refine_status !== "running") {
+          stopRefineWatch();
+          showRefineBanner("Готово: все цифры теперь точные, по каждому сообщению.", "done");
+          setTimeout(() => showRefineBanner(null), 8000);
+        }
+        return;
+      }
+      if (d.refine_status === "running") {
+        showRefineBanner(refineLabel(d.refine_progress), "busy");
+      } else if (d.refine_status === "error" || d.refine_status === "idle") {
+        stopRefineWatch();
+        showRefineBanner(null);
+      }
+    } catch {
+      /* transient network issue: keep watching */
+    }
+  }, 3000);
+}
+
 // A single slow or failed poll must not kill a run that keeps going on the server
 let pollFailSince = 0;
 const POLL_GIVE_UP_MS = 60000;
@@ -1840,6 +1907,7 @@ async function pollCollectStatus() {
         return true;
       }
       renderDashboard(data.result, true);
+      startRefineWatch(data);
       return true;
     }
     if (data.collect_status === "idle" && autoResumeLeft > 0) {
@@ -1869,6 +1937,7 @@ async function pollCollectStatus() {
 function resetToLanding() {
   clearInterval(qrPollTimer);
   clearInterval(collectPollTimer);
+  stopRefineWatch();
   stopProcessingStage();
   closeStories();
   showMainScreen("landingSection");
