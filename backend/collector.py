@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import base64
 import logging
 import re
@@ -51,7 +52,7 @@ MAX_MEGA_SLICES = 8  # cap sampled pages per mega-chat; busiest months win
 GLOBAL_MAX_INFLIGHT_RPCS = 4
 MAX_CONCURRENT_CHATS = 4
 DEFAULT_MIN_RPC_INTERVAL_SEC = 0.15  # ~6.5 RPCs/sec; pacer backs off automatically on FloodWait
-SAFETY_DEADLINE_SEC = 240.0
+SAFETY_DEADLINE_SEC = 420.0
 
 WORD_RE = re.compile(r"[а-яёa-z]{3,}", re.IGNORECASE)
 URL_MENTION_RE = re.compile(r"(?:https?://\S+|www\.\S+|t\.me/\S+|@\w+)", re.IGNORECASE)
@@ -1044,27 +1045,37 @@ async def collect_year_review(
         exact_regular_total: Optional[int] = None
         exact_month_overrides: Optional[list[int]] = None
 
-        async with chat_sem:
-            if time.monotonic() >= deadline:
+        # First page of EVERY chat is requested right away (the pacer queues them fairly), so the
+        # many small chats finish in the first seconds instead of waiting behind deep scans of big ones.
+        pre_r0, pre_err0, pre_timed_out = None, True, False
+        if time.monotonic() >= deadline:
+            pre_timed_out = True
+        else:
+            pre_r0, pre_err0 = await _rpc(
+                client,
+                functions.messages.GetHistoryRequest(
+                    peer=input_peer,
+                    offset_id=0,
+                    offset_date=None if is_current_or_future_end else end_utc,
+                    add_offset=0,
+                    limit=100,
+                    max_id=0,
+                    min_id=0,
+                    hash=0,
+                ),
+                rpc_sem,
+                pacer,
+                deadline,
+                on_flood=_notify_flood,
+            )
+        needs_deep = len(getattr(pre_r0, "messages", None) or []) == 100
+
+        # Only chats that need more pages compete for the deep-scan slots
+        async with (chat_sem if needs_deep else contextlib.nullcontext()):
+            if pre_timed_out:
                 chat_incomplete = True
             else:
-                r0, err0 = await _rpc(
-                    client,
-                    functions.messages.GetHistoryRequest(
-                        peer=input_peer,
-                        offset_id=0,
-                        offset_date=None if is_current_or_future_end else end_utc,
-                        add_offset=0,
-                        limit=100,
-                        max_id=0,
-                        min_id=0,
-                        hash=0,
-                    ),
-                    rpc_sem,
-                    pacer,
-                    deadline,
-                    on_flood=_notify_flood,
-                )
+                r0, err0 = pre_r0, pre_err0
                 if err0:
                     chat_incomplete = True
                 msgs0 = getattr(r0, "messages", None) or []

@@ -2524,7 +2524,14 @@ html[data-theme="dark"] .wrapped-hero { border-color: var(--border); box-shadow:
   .story-slide-exit { display: none; }
 }
 
-/* Same-device Telegram login link under the QR */
-#btnOpenTgLogin { text-decoration: none; }
-#btnOpenTgLogin svg { width: 16px; height: 16px; }
-.qr-open-hint { font-size: var(--fs-xs); color: var(--text-muted); max-width: 300px; margin-top: -6px; }
+/* Login choice: QR + phone */
+.login-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+}
+.login-choice .btn { width: 100%; max-width: 340px; }
+#inputCode { letter-spacing: 0.3em; font-variant-numeric: tabular-nums; text-align: center; }
+#inputCode:placeholder-shown { letter-spacing: normal; text-align: left; }

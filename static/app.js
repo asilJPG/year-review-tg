@@ -10,6 +10,7 @@ let lastJsonFile = null;
 let exportWorker = null;
 let qrPollTimer = null;
 let collectPollTimer = null;
+let autoResumeLeft = 0; // background "continue from checkpoint" passes when Telegram limits cut a run short
 
 // Smooth odometer state for Processing stage
 let displayedMsgCount = 0;
@@ -275,7 +276,7 @@ function showMainScreen(screenId) {
 }
 
 function showQrState(state) {
-  ["qrIdle", "qrSaved", "qrLoading", "qrDisplay", "qr2fa"].forEach((id) => {
+  ["qrIdle", "qrSaved", "qrLoading", "qrDisplay", "qr2fa", "qrPhone"].forEach((id) => {
     $(id).classList.toggle("hidden", id !== state);
   });
 }
@@ -1622,16 +1623,6 @@ async function safeJson(res) {
   }
 }
 
-// Same-device login: hand the QR token to the Telegram app as a deep link (tg://login?token=…)
-function syncOpenTgLink(url) {
-  const a = $("btnOpenTgLogin");
-  if (!a) return;
-  const ok = typeof url === "string" && /^tg:\/\/login\?token=[A-Za-z0-9_-]+$/.test(url);
-  a.classList.toggle("hidden", !ok);
-  $("openTgHint").classList.toggle("hidden", !ok);
-  if (ok) a.setAttribute("href", url);
-}
-
 async function startQrLogin() {
   clearInterval(qrPollTimer);
   clearInterval(collectPollTimer);
@@ -1647,7 +1638,6 @@ async function startQrLogin() {
     currentQrId = data.qr_id;
     lastQrVersion = data.qr_version || 1;
     $("qrSvgWrap").innerHTML = data.qr_svg;
-    syncOpenTgLink(data.qr_url);
     $("qrStatusText").textContent = "Наведи камеру в Telegram";
     showQrState("qrDisplay");
 
@@ -1675,8 +1665,7 @@ async function pollQrStatus() {
       if (data.qr_svg && data.qr_version && data.qr_version !== lastQrVersion) {
         lastQrVersion = data.qr_version;
         $("qrSvgWrap").innerHTML = data.qr_svg;
-        syncOpenTgLink(data.qr_url);
-      }
+          }
     } else if (data.status === "authorized") {
       clearInterval(qrPollTimer);
       hasAuthorizedSession = true;
@@ -1730,11 +1719,13 @@ $("form2fa").addEventListener("submit", async (e) => {
   }
 });
 
-async function startCollection(force = false) {
+async function startCollection(force = false, isAutoResume = false) {
   clearInterval(collectPollTimer);
+  if (!isAutoResume) autoResumeLeft = 2;
   closeStories();
   $("qrError").classList.add("hidden");
   startProcessingStage();
+  if (isAutoResume) $("progressTitle").textContent = "Догружаем оставшиеся чаты…";
 
   try {
     const year = Number($("yearSelect").value);
@@ -1792,6 +1783,12 @@ async function pollCollectStatus() {
 
     if (data.collect_status === "done" && data.result) {
       clearInterval(collectPollTimer);
+      const left = data.result.summary?.incomplete_chats || 0;
+      if (left > 0 && autoResumeLeft > 0 && !data.result.from_cache) {
+        autoResumeLeft -= 1;
+        startCollection(true, true); // resumes from the per-chat checkpoint, finished chats cost 0 requests
+        return true;
+      }
       renderDashboard(data.result, true);
       return true;
     }
@@ -1825,6 +1822,107 @@ function resetToLanding() {
   closeStories();
   showMainScreen("landingSection");
   restoreSavedSession();
+}
+
+
+// --- Login by phone number + code (for people on the same phone as Telegram) ---
+function showPhoneStep(step) {
+  const isCode = step === "code";
+  $("formPhone").classList.toggle("hidden", isCode);
+  $("formCode").classList.toggle("hidden", !isCode);
+  $("btnPhoneOpenTg").classList.toggle("hidden", !isCode);
+  $("phoneTitle").textContent = isCode ? "Введи код" : "Вход по номеру";
+  $("phoneDesc").textContent = isCode
+    ? "Код пришёл в Telegram, в чат «Telegram». Скопируй его и вставь сюда."
+    : "Введи номер, к которому привязан Telegram. Код придёт в само приложение, в чат «Telegram».";
+  $("errorPhone").classList.add("hidden");
+  setTimeout(() => (isCode ? $("inputCode") : $("inputPhone")).focus(), 50);
+}
+
+function openPhoneLogin() {
+  clearInterval(qrPollTimer);
+  currentQrId = null;
+  $("qrError").classList.add("hidden");
+  showQrState("qrPhone");
+  showPhoneStep("phone");
+}
+
+function phoneError(msg) {
+  $("errorPhone").textContent = msg;
+  $("errorPhone").classList.remove("hidden");
+}
+
+$("btnPhoneLogin").addEventListener("click", openPhoneLogin);
+$("btnPhoneBack").addEventListener("click", () => {
+  if (!$("formCode").classList.contains("hidden")) showPhoneStep("phone");
+  else showQrState(hasAuthorizedSession ? "qrSaved" : "qrIdle");
+});
+$("btnPhoneOpenTg").addEventListener("click", () => { window.location.href = "tg://"; });
+
+$("formPhone").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("formPhone").querySelector("button[type='submit']");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const res = await apiFetch("/api/auth/phone/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone: $("inputPhone").value }),
+    }, 20000);
+    const data = await safeJson(res);
+    if (!res.ok) throw new Error(data.detail || "Не удалось отправить код");
+    currentQrId = data.qr_id;
+    $("inputCode").value = "";
+    showPhoneStep("code");
+  } catch (err) {
+    phoneError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("formCode").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("formCode").querySelector("button[type='submit']");
+  if (btn.disabled || !currentQrId) return;
+  btn.disabled = true;
+  try {
+    const res = await apiFetch("/api/auth/phone/code", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ qr_id: currentQrId, code: $("inputCode").value }),
+    }, 20000);
+    const data = await safeJson(res);
+    if (!res.ok) throw new Error(data.detail || "Неверный код");
+    if (data.status === "2fa_required") {
+      showQrState("qr2fa");
+      $("input2fa").focus();
+    } else if (data.status === "authorized") {
+      hasAuthorizedSession = true;
+      currentQrId = null;
+      await startCollection(false);
+    }
+  } catch (err) {
+    phoneError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// Auto-submit once a full code is pasted / autofilled
+$("inputCode").addEventListener("input", () => {
+  const digits = $("inputCode").value.replace(/\D/g, "");
+  if (digits.length === 5) $("formCode").requestSubmit();
+});
+
+// On a phone the QR can't be scanned by the same device: lead with phone login there
+if (window.matchMedia && matchMedia("(pointer: coarse)").matches) {
+  const qrBtn = $("btnStartQr");
+  const phoneBtn = $("btnPhoneLogin");
+  qrBtn.classList.replace("btn-cta", "btn-ghost");
+  phoneBtn.classList.replace("btn-ghost", "btn-cta");
+  phoneBtn.parentNode.insertBefore(phoneBtn, qrBtn);
 }
 
 $("btnStartQr").addEventListener("click", startQrLogin);

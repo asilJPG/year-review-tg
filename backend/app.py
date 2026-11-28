@@ -60,6 +60,15 @@ STATIC_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
+class PhoneStartRequest(BaseModel):
+    phone: str = Field(min_length=5, max_length=32)
+
+
+class PhoneCodeRequest(BaseModel):
+    qr_id: str
+    code: str = Field(min_length=3, max_length=12)
+
+
 class TwoFARequest(BaseModel):
     qr_id: str
     password: str = Field(min_length=1, max_length=256)
@@ -178,6 +187,52 @@ async def qr_status(
         "error": pending.error,
         "user": pending.user_info,
     }
+
+
+_phone_start_hits: dict[str, deque[float]] = {}
+_phone_code_hits: dict[str, deque[float]] = {}
+
+
+@app.post("/api/auth/phone/start")
+async def phone_start(
+    body: PhoneStartRequest,
+    request: Request,
+    response: Response,
+    yr_qr_secret: Optional[str] = Cookie(default=None),
+):
+    _check_rate_limit(_phone_start_hits, _client_ip(request), max_hits=3, window_sec=120.0)
+    try:
+        raw_prev = unsign_cookie_value(yr_qr_secret)
+        pending, secret = await auth_manager.start_phone_login(body.phone, prev_qr_secret=raw_prev)
+        _set_qr_cookie(response, secret)
+        return {"qr_id": pending.qr_id, "status": pending.status}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=500, detail="Не удалось отправить код. Попробуй ещё раз.")
+
+
+@app.post("/api/auth/phone/code")
+async def phone_code(
+    body: PhoneCodeRequest,
+    request: Request,
+    response: Response,
+    yr_qr_secret: Optional[str] = Cookie(default=None),
+):
+    _check_rate_limit(_phone_code_hits, _client_ip(request), max_hits=8, window_sec=60.0)
+    try:
+        raw_secret = unsign_cookie_value(yr_qr_secret)
+        pending = await auth_manager.submit_phone_code(body.qr_id, raw_secret, body.code)
+        if pending.browser_token:
+            _set_auth_cookie(response, pending.browser_token)
+            response.delete_cookie(key=QR_COOKIE_NAME, path="/")
+        return {"qr_id": pending.qr_id, "status": pending.status, "user": pending.user_info}
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=e.args[0] if e.args else "Вход устарел")
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.post("/api/auth/qr/2fa")

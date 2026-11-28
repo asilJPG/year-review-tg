@@ -104,12 +104,18 @@
             </div>
             <h3>Прямой выпуск с любого устройства</h3>
             <p class="auth-desc">Открой защищённый QR-код и наведи камеру в Telegram — сбор займёт около 15 секунд.</p>
-            <button id="btnStartQr" class="btn btn-cta" type="button">
-              <span>Показать QR-код</span>
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2">
-                <path d="M4 10h12M11 5l5 5-5 5"/>
-              </svg>
-            </button>
+            <div class="login-choice" id="loginChoice">
+              <button id="btnStartQr" class="btn btn-cta" type="button">
+                <span>Показать QR-код</span>
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M4 10h12M11 5l5 5-5 5"/>
+                </svg>
+              </button>
+              <button id="btnPhoneLogin" class="btn btn-ghost" type="button">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="5.5" y="2.5" width="9" height="15" rx="2"/><path d="M9 14.5h2"/></svg>
+                <span>Войти по номеру телефона</span>
+              </button>
+            </div>
             <div class="trust-row">
               <span class="trust-item">
                 <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="8" width="11" height="7.5" rx="1.5"/><path d="M6 8V5.5a3 3 0 0 1 6 0V8"/></svg>
@@ -119,6 +125,31 @@
                 <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 2L4 10h5l-1 6 6-8H9l1-6Z"/></svg>
                 Обычно 25–90 сек (догрузка с чекпоинта)
               </span>
+            </div>
+          </div>
+
+
+          <!-- Phone number + code login (same device) -->
+          <div id="qrPhone" class="auth-state hidden">
+            <div class="zine-key-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/></svg>
+            </div>
+            <h3 id="phoneTitle">Вход по номеру</h3>
+            <p id="phoneDesc" class="auth-desc">Введи номер, к которому привязан Telegram. Код придёт в само приложение, в чат «Telegram».</p>
+            <form id="formPhone" class="form-2fa" autocomplete="on">
+              <label for="inputPhone" class="sr-only">Номер телефона</label>
+              <input type="tel" id="inputPhone" placeholder="+998 90 123 45 67" autocomplete="tel" inputmode="tel" required />
+              <button type="submit" class="btn btn-primary">Получить код</button>
+            </form>
+            <form id="formCode" class="form-2fa hidden" autocomplete="off">
+              <label for="inputCode" class="sr-only">Код из Telegram</label>
+              <input type="text" id="inputCode" placeholder="Код из Telegram" autocomplete="one-time-code" inputmode="numeric" maxlength="8" required />
+              <button type="submit" class="btn btn-primary">Войти</button>
+            </form>
+            <p id="errorPhone" class="error-text hidden"></p>
+            <div class="btn-row-subtle">
+              <button id="btnPhoneBack" class="btn btn-ghost btn-sm" type="button">← Назад</button>
+              <button id="btnPhoneOpenTg" class="btn btn-ghost btn-sm hidden" type="button">Открыть Telegram</button>
             </div>
           </div>
 
@@ -171,11 +202,6 @@
               <span>/</span>
               <span>03 Подключить</span>
             </div>
-            <a id="btnOpenTgLogin" class="btn btn-ghost btn-sm hidden" href="#" rel="noopener">
-              <svg viewBox="0 0 24 24" fill="none"><path d="M20.665 3.717l-17.73 6.837c-1.21.486-1.203 1.161-.222 1.462l4.552 1.42 10.532-6.645c.498-.303.953-.14.579.192l-8.533 7.701h-.002l.002.001-.314 4.692c.46 0 .663-.211.921-.46l2.211-2.15 4.599 3.397c.848.467 1.457.227 1.668-.785l3.019-14.228c.309-1.239-.473-1.8-1.282-1.434z" fill="currentColor"/></svg>
-              <span>Открыть в Telegram</span>
-            </a>
-            <p id="openTgHint" class="qr-open-hint hidden">Сидишь с телефона? Нажми кнопку выше — Telegram спросит, подтвердить ли вход.</p>
             <button id="btnRefreshQr" class="btn btn-ghost hidden" type="button">Обновить QR-код</button>
           </div>
 

@@ -17,7 +17,15 @@ from typing import Optional
 import qrcode
 import qrcode.image.svg
 from telethon import TelegramClient
-from telethon.errors import SessionPasswordNeededError
+from telethon.errors import (
+    FloodWaitError,
+    PhoneCodeEmptyError,
+    PhoneCodeExpiredError,
+    PhoneCodeInvalidError,
+    PhoneNumberBannedError,
+    PhoneNumberInvalidError,
+    SessionPasswordNeededError,
+)
 from telethon.sessions import MemorySession, SQLiteSession
 from telethon.tl import functions, types
 
@@ -117,10 +125,12 @@ class PendingQrAuth:
     qr_id: str
     qr_secret_hash: str
     client: TelegramClient
-    status: str = "waiting"  # waiting | 2fa_required | verifying_2fa | authorized | expired | error
+    status: str = "waiting"  # waiting | code_required | 2fa_required | verifying_2fa | authorized | expired | error
     qr_url: str = ""
     qr_svg: str = ""
     qr_version: int = 1
+    phone: Optional[str] = None
+    phone_code_hash: Optional[str] = None
     error: Optional[str] = None
     user_info: Optional[dict] = None
     browser_token: Optional[str] = None
@@ -312,7 +322,7 @@ class AuthManager:
         active_waiting = [
             (p.created_at, qid)
             for qid, p in self.pending_qr.items()
-            if p.status in ("waiting", "2fa_required")
+            if p.status in ("waiting", "code_required", "2fa_required")
         ]
         if len(active_waiting) >= MAX_PENDING_QR:
             active_waiting.sort()
@@ -484,6 +494,71 @@ class AuthManager:
         pending.session_key = session_key
         pending.browser_token = browser_token
         pending.status = "authorized"
+
+    # ---------- Same-device login: phone number + code sent to the Telegram app ----------
+    async def start_phone_login(self, phone: str, prev_qr_secret: Optional[str] = None) -> tuple[PendingQrAuth, str]:
+        if not API_ID or not API_HASH:
+            raise RuntimeError("API_ID и API_HASH не заданы в year-review/.env")
+        digits = re.sub(r"[^0-9]", "", phone or "")
+        if not 7 <= len(digits) <= 15:
+            raise ValueError("Введи номер в международном формате, например +998 90 123 45 67")
+        normalized = "+" + digits
+
+        await self._prune_pending_qr(prev_qr_secret)
+        qr_id = secrets.token_urlsafe(24)
+        qr_secret = secrets.token_urlsafe(24)
+        mem_client = TelegramClient(MemorySession(), API_ID, API_HASH)
+        await mem_client.connect()
+        try:
+            sent = await mem_client.send_code_request(normalized)
+        except PhoneNumberInvalidError:
+            await mem_client.disconnect()
+            raise ValueError("Telegram не узнал этот номер. Проверь код страны и цифры.")
+        except PhoneNumberBannedError:
+            await mem_client.disconnect()
+            raise ValueError("Этот номер заблокирован в Telegram.")
+        except FloodWaitError as e:
+            await mem_client.disconnect()
+            raise ValueError(f"Слишком много попыток. Telegram просит подождать {e.seconds} сек.")
+        except Exception:
+            await mem_client.disconnect()
+            raise
+
+        pending = PendingQrAuth(
+            qr_id=qr_id,
+            qr_secret_hash=_hash_token(qr_secret),
+            client=mem_client,
+            status="code_required",
+            phone=normalized,
+            phone_code_hash=sent.phone_code_hash,
+        )
+        self.pending_qr[qr_id] = pending
+        return pending, qr_secret
+
+    async def submit_phone_code(self, qr_id: str, qr_secret: Optional[str], code: str) -> PendingQrAuth:
+        pending = self.verify_pending_qr(qr_id, qr_secret)
+        clean = re.sub(r"[^0-9]", "", code or "")
+        async with pending.lock:
+            if pending.status == "authorized":
+                return pending
+            if pending.status != "code_required":
+                raise ValueError("Код сейчас не требуется или вход устарел. Начни заново.")
+            try:
+                await pending.client.sign_in(phone=pending.phone, code=clean, phone_code_hash=pending.phone_code_hash)
+            except SessionPasswordNeededError:
+                pending.status = "2fa_required"
+                asyncio.create_task(self._cleanup_abandoned_2fa(qr_id))
+                return pending
+            except (PhoneCodeInvalidError, PhoneCodeEmptyError):
+                raise ValueError("Неверный код. Проверь сообщение от Telegram и попробуй ещё раз.")
+            except PhoneCodeExpiredError:
+                pending.status = "expired"
+                raise ValueError("Код истёк. Запроси новый.")
+            except FloodWaitError as e:
+                raise ValueError(f"Слишком много попыток. Telegram просит подождать {e.seconds} сек.")
+            me = await pending.client.get_me()
+            await self._materialize_authorized_session(pending, me)
+            return pending
 
     async def submit_2fa(self, qr_id: str, qr_secret: Optional[str], password: str) -> PendingQrAuth:
         pending = self.verify_pending_qr(qr_id, qr_secret)
