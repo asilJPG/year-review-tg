@@ -1732,8 +1732,6 @@ async function startCollection(force = false, isAutoResume = false) {
   $("qrError").classList.add("hidden");
   startProcessingStage();
   if (isAutoResume) $("progressTitle").textContent = "Догружаем оставшиеся чаты…";
-  etaShownHigh = null;
-  $("progressEta").textContent = "Оцениваем оставшееся время…";
 
   try {
     const year = Number($("yearSelect").value);
@@ -1762,27 +1760,6 @@ async function startCollection(force = false, isAutoResume = false) {
 }
 
 
-// Honest remaining-time label: a rounded-up range from requests left / measured speed.
-// Before every chat's size is known we say so instead of guessing.
-let etaShownHigh = null;
-const refineEtaMemo = { high: null };
-function formatEta(p, memo) {
-  if (!p) return "";
-  if (p.flood_wait_sec > 0) return `Telegram попросил паузу · ${p.flood_wait_sec} сек`;
-  if (!p.eta_ready || p.eta_sec == null) return "Оцениваем оставшееся время…";
-  const sec = Math.max(0, p.eta_sec);
-  if (sec <= 10) return "Почти готово";
-  let lo = Math.max(5, Math.floor((sec * 0.85) / 5) * 5);
-  let hi = Math.ceil((sec * 1.3) / 5) * 5;
-  // Do not let the upper bound creep up from tick to tick by small jitter
-  const prevHigh = memo ? memo.high : etaShownHigh;
-  if (prevHigh != null && hi > prevHigh && hi - prevHigh < 20) hi = prevHigh;
-  if (memo) memo.high = hi; else etaShownHigh = hi;
-  if (hi < 60) return `Осталось ≈ ${lo}–${hi} сек`;
-  const mLo = Math.max(1, Math.floor(lo / 60));
-  const mHi = Math.max(mLo + 1, Math.ceil(hi / 60));
-  return `Осталось ≈ ${mLo}–${mHi} мин`;
-}
 
 // --- Background exact pass: big chats are re-read in full, then the dashboard updates itself ---
 let refinePollTimer = null;
@@ -1803,11 +1780,10 @@ function showRefineBanner(text, tone) {
 }
 
 function refineLabel(prog) {
-  const eta = formatEta(prog || {}, refineEtaMemo);
   const done = prog?.dialogs_done || 0;
   const total = prog?.dialogs_total || 0;
-  const part = total ? ` · ${done} из ${total} чатов` : "";
-  return `Уточняем крупные чаты до точных цифр${part}. ${eta}`;
+  const part = total ? ` · ${done} из ${total}` : "";
+  return `Уточняем крупные чаты до точных цифр${part}…`;
 }
 
 function startRefineWatch(data) {
@@ -1818,7 +1794,6 @@ function startRefineWatch(data) {
     showRefineBanner(null);
     return;
   }
-  refineEtaMemo.high = null;
   showRefineBanner(refineLabel(data.refine_progress), "busy");
   refinePollTimer = setInterval(async () => {
     try {
@@ -1896,7 +1871,6 @@ async function pollCollectStatus() {
     $("progressBar").style.width = `${pct}%`;
     $("progressTitle").textContent = p.current_chat || "Сканируем диалоги...";
     $("progressMeta").textContent = `${done} из ${total} чатов · ${elapsedStr}`;
-    $("progressEta").textContent = formatEta(p);
 
     if (data.collect_status === "done" && data.result) {
       clearInterval(collectPollTimer);
