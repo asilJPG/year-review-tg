@@ -1446,6 +1446,31 @@ dropZone.addEventListener("drop", (e) => {
 });
 
 // --- Option 2: QR Login + Telethon ---
+// --- API helpers: never hang on a dead backend, never choke on an HTML error page ---
+const API_UNAVAILABLE_MSG = "Сервер сейчас недоступен. Попробуй позже или загрузи result.json — он считается прямо в браузере.";
+
+async function apiFetch(url, opts = {}, timeoutMs = 12000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { credentials: "same-origin", ...opts, signal: ctrl.signal });
+  } catch (err) {
+    throw new Error(err && err.name === "AbortError" ? API_UNAVAILABLE_MSG : "Нет соединения с сервером. Проверь интернет.");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function safeJson(res) {
+  const text = await res.text();
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    if (res.status >= 500 || res.status === 0) throw new Error(API_UNAVAILABLE_MSG);
+    throw new Error(`Неожиданный ответ сервера (${res.status}).`);
+  }
+}
+
 async function startQrLogin() {
   clearInterval(qrPollTimer);
   clearInterval(collectPollTimer);
@@ -1454,8 +1479,8 @@ async function startQrLogin() {
   showQrState("qrLoading");
 
   try {
-    const res = await fetch("/api/auth/qr/start", { method: "POST", credentials: "same-origin" });
-    const data = await res.json();
+    const res = await apiFetch("/api/auth/qr/start", { method: "POST", credentials: "same-origin" });
+    const data = await safeJson(res);
     if (!res.ok) throw new Error(data.detail || "Ошибка запуска QR");
 
     currentQrId = data.qr_id;
@@ -1477,10 +1502,10 @@ async function pollQrStatus() {
   const polledId = currentQrId;
   qrPollInFlight = true;
   try {
-    const res = await fetch(`/api/auth/qr/status/${encodeURIComponent(polledId)}`, {
+    const res = await apiFetch(`/api/auth/qr/status/${encodeURIComponent(polledId)}`, {
       credentials: "same-origin",
     });
-    const data = await res.json();
+    const data = await safeJson(res);
     if (!currentQrId || currentQrId !== polledId) return;
     if (!res.ok) throw new Error(data.detail || "Ошибка проверки QR");
 
@@ -1522,13 +1547,13 @@ $("form2fa").addEventListener("submit", async (e) => {
   $("error2fa").classList.add("hidden");
   const password = $("input2fa").value;
   try {
-    const res = await fetch("/api/auth/qr/2fa", {
+    const res = await apiFetch("/api/auth/qr/2fa", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ qr_id: currentQrId, password }),
     });
-    const data = await res.json();
+    const data = await safeJson(res);
     if (!res.ok) throw new Error(data.detail || "Неверный пароль");
     $("input2fa").value = "";
     hasAuthorizedSession = true;
@@ -1551,13 +1576,13 @@ async function startCollection(force = false) {
   try {
     const year = Number($("yearSelect").value);
     const tz_name = getUserTimezone();
-    const res = await fetch("/api/collect/start", {
+    const res = await apiFetch("/api/collect/start", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ year, tz_name, force }),
     });
-    const data = await res.json();
+    const data = await safeJson(res);
     if (!res.ok) {
       throw new Error(data.detail || "Ошибка запуска сбора");
     }
@@ -1578,8 +1603,8 @@ async function pollCollectStatus() {
   if (collectPollInFlight) return false;
   collectPollInFlight = true;
   try {
-    const res = await fetch("/api/collect/status", { credentials: "same-origin" });
-    const data = await res.json();
+    const res = await apiFetch("/api/collect/status", { credentials: "same-origin" });
+    const data = await safeJson(res);
     if (!res.ok) {
       clearInterval(collectPollTimer);
       stopProcessingStage();
@@ -1647,7 +1672,7 @@ $("btnRescanDash").addEventListener("click", () => startCollection(true));
 
 $("btnForgetSaved").addEventListener("click", async () => {
   try {
-    await fetch("/api/auth/forget", { method: "POST", credentials: "same-origin" });
+    await apiFetch("/api/auth/forget", { method: "POST", credentials: "same-origin" });
   } catch {
     // ignore network error
   }
@@ -1674,8 +1699,8 @@ $("btnReset").addEventListener("click", resetToLanding);
 
 async function restoreSavedSession() {
   try {
-    const res = await fetch("/api/auth/session", { credentials: "same-origin" });
-    const data = await res.json();
+    const res = await apiFetch("/api/auth/session", { credentials: "same-origin" }, 6000);
+    const data = await safeJson(res);
     if (data.authorized && data.user) {
       hasAuthorizedSession = true;
       const u = data.user;
