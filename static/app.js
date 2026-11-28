@@ -1731,6 +1731,8 @@ async function startCollection(force = false, isAutoResume = false) {
   $("qrError").classList.add("hidden");
   startProcessingStage();
   if (isAutoResume) $("progressTitle").textContent = "Догружаем оставшиеся чаты…";
+  etaShownHigh = null;
+  $("progressEta").textContent = "Оцениваем оставшееся время…";
 
   try {
     const year = Number($("yearSelect").value);
@@ -1758,6 +1760,26 @@ async function startCollection(force = false, isAutoResume = false) {
   }
 }
 
+
+// Honest remaining-time label: a rounded-up range from requests left / measured speed.
+// Before every chat's size is known we say so instead of guessing.
+let etaShownHigh = null;
+function formatEta(p) {
+  if (!p) return "";
+  if (p.flood_wait_sec > 0) return `Telegram попросил паузу · ${p.flood_wait_sec} сек`;
+  if (!p.eta_ready || p.eta_sec == null) return "Оцениваем оставшееся время…";
+  const sec = Math.max(0, p.eta_sec);
+  if (sec <= 10) return "Почти готово";
+  let lo = Math.max(5, Math.floor((sec * 0.85) / 5) * 5);
+  let hi = Math.ceil((sec * 1.3) / 5) * 5;
+  // Do not let the upper bound creep up from tick to tick by small jitter
+  if (etaShownHigh != null && hi > etaShownHigh && hi - etaShownHigh < 20) hi = etaShownHigh;
+  etaShownHigh = hi;
+  if (hi < 60) return `Осталось ≈ ${lo}–${hi} сек`;
+  const mLo = Math.max(1, Math.floor(lo / 60));
+  const mHi = Math.max(mLo + 1, Math.ceil(hi / 60));
+  return `Осталось ≈ ${mLo}–${mHi} мин`;
+}
 // A single slow or failed poll must not kill a run that keeps going on the server
 let pollFailSince = 0;
 const POLL_GIVE_UP_MS = 60000;
@@ -1807,6 +1829,7 @@ async function pollCollectStatus() {
     $("progressBar").style.width = `${pct}%`;
     $("progressTitle").textContent = p.current_chat || "Сканируем диалоги...";
     $("progressMeta").textContent = `${done} из ${total} чатов · ${elapsedStr}`;
+    $("progressEta").textContent = formatEta(p);
 
     if (data.collect_status === "done" && data.result) {
       clearInterval(collectPollTimer);
@@ -1817,6 +1840,13 @@ async function pollCollectStatus() {
         return true;
       }
       renderDashboard(data.result, true);
+      return true;
+    }
+    if (data.collect_status === "idle" && autoResumeLeft > 0) {
+      // The server restarted mid-run: start again, the per-chat checkpoint keeps finished chats
+      clearInterval(collectPollTimer);
+      autoResumeLeft -= 1;
+      startCollection(false, true);
       return true;
     }
     if (data.collect_status === "error") {

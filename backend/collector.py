@@ -1,4 +1,5 @@
 import asyncio
+import collections
 import contextlib
 import base64
 import logging
@@ -81,6 +82,51 @@ STOP_WORDS = frozenset({
 })
 
 
+class EtaTracker:
+    """Honest time estimate: requests still needed / throughput actually measured.
+
+    Every chat contributes the number of Telegram requests it still needs. Chats whose size is
+    not known yet (before their first page + size probe) make the estimate "not ready" instead
+    of guessing.
+    """
+
+    def __init__(self):
+        self.left: dict[str, int] = {}
+        self.unknown: set[str] = set()
+        self.done_ts: collections.deque = collections.deque(maxlen=80)
+        self.flood_until = 0.0
+        self.media_left = 12  # avatars + sticker/GIF previews at the end
+
+    def set(self, key: str, n: int) -> None:
+        self.left[key] = max(0, int(n))
+        self.unknown.discard(key)
+
+    def mark_unknown(self, key: str) -> None:
+        self.unknown.add(key)
+
+    def step(self, key: str, n: int = 1) -> None:
+        if key in self.left:
+            self.left[key] = max(0, self.left[key] - n)
+
+    def note_rpc(self) -> None:
+        self.done_ts.append(time.monotonic())
+
+    def _rate(self, pacer_interval: float) -> float:
+        now = time.monotonic()
+        recent = [t for t in self.done_ts if now - t <= 20.0]
+        if len(recent) >= 8:
+            return len(recent) / max(2.0, now - recent[0])
+        return 1.0 / max(pacer_interval, 0.05)
+
+    def snapshot(self, pacer_interval: float) -> dict:
+        flood = max(0.0, self.flood_until - time.monotonic())
+        remaining = sum(self.left.values()) + self.media_left
+        if self.unknown:
+            return {"eta_sec": None, "eta_ready": False, "flood_wait_sec": round(flood), "rpc_left": remaining}
+        eta = remaining / max(self._rate(pacer_interval), 0.2) + flood
+        return {"eta_sec": round(eta), "eta_ready": True, "flood_wait_sec": round(flood), "rpc_left": remaining}
+
+
 class RpcPacer:
     """Smooth leaky-bucket rate limiter spacing MTProto requests evenly (~4.5 req/s)."""
 
@@ -88,6 +134,7 @@ class RpcPacer:
         self.interval = max(0.0, interval_sec)
         self._lock = asyncio.Lock()
         self._next_ts = 0.0
+        self.eta: Optional["EtaTracker"] = None
 
     async def wait_turn(self, deadline: float) -> bool:
         if self.interval <= 0:
@@ -336,9 +383,13 @@ async def _rpc(
             async with rpc_sem:
                 req_timeout = min(25.0, max(1.0, deadline - time.monotonic()))
                 res = await asyncio.wait_for(client(request), timeout=req_timeout)
+            if pacer.eta is not None:
+                pacer.eta.note_rpc()
             return res, False
         except FloodWaitError as e:
             pacer.slow_down()
+            if pacer.eta is not None:
+                pacer.eta.flood_until = time.monotonic() + e.seconds + 0.5
             remaining = deadline - time.monotonic()
             if e.seconds + 1.0 > remaining:
                 logger.warning("FloodWait %ss exceeds remaining budget (%.1fs)", e.seconds, remaining)
@@ -697,6 +748,26 @@ async def collect_year_review(
     rpc_sem = asyncio.Semaphore(GLOBAL_MAX_INFLIGHT_RPCS)
     chat_sem = asyncio.Semaphore(MAX_CONCURRENT_CHATS)
     pacer = RpcPacer(min_rpc_interval)
+    eta = EtaTracker()
+    eta.mark_unknown("__dialogs__")  # nothing to estimate until the chat list is known
+    pacer.eta = eta
+
+    # Every progress update carries the current honest ETA; a ticker refreshes it between events
+    raw_progress_cb = progress_cb
+    last_progress: dict = {}
+
+    def progress_cb(prog: dict) -> None:  # noqa: F811 - intentional wrapper
+        if raw_progress_cb is None:
+            return
+        last_progress.clear()
+        last_progress.update(prog)
+        raw_progress_cb({**prog, **eta.snapshot(pacer.interval)})
+
+    async def _eta_ticker():
+        while True:
+            await asyncio.sleep(1.0)
+            if last_progress and raw_progress_cb is not None:
+                raw_progress_cb({**last_progress, "elapsed_sec": round(time.monotonic() - t0, 1), **eta.snapshot(pacer.interval)})
 
     ckpt = checkpoint_store if checkpoint_store is not None else {}
     cached_chats: dict[str, dict] = ckpt.setdefault("chats", {})
@@ -1068,7 +1139,28 @@ async def collect_year_review(
                 deadline,
                 on_flood=_notify_flood,
             )
-        needs_deep = len(getattr(pre_r0, "messages", None) or []) == 100
+        pre_msgs = getattr(pre_r0, "messages", None) or []
+        pre_hit_start = bool(pre_msgs) and (_as_utc(getattr(pre_msgs[-1], "date", None)) or start_utc) < start_utc
+        needs_deep = len(pre_msgs) == 100 and not pre_hit_start
+        eta.step(uid_str)  # first page done
+
+        # Size probe (1 request) also happens up front, so the ETA knows every chat's cost early
+        pre_probe = None
+        if needs_deep and not pre_timed_out:
+            eta.mark_unknown(uid_str)
+            pre_probe = await _probe_offset_at(
+                client, input_peer, start_utc, now_utc, rpc_sem, pacer, deadline, _notify_flood
+            )
+            p_off = pre_probe[0]
+            p_end = 0 if is_current_or_future_end else getattr(pre_r0, "offset_id_offset", None)
+            if p_off is not None and p_end is not None:
+                raw_est = max(len(pre_msgs), p_off - p_end)
+                cost = (-(-max(0, raw_est - len(pre_msgs)) // 100)) if raw_est <= FULL_SCAN_LIMIT else 21
+            else:
+                cost = 20  # size unknown: assume a medium full scan
+            eta.set(uid_str, cost)
+        elif not needs_deep:
+            eta.set(uid_str, 0)
 
         # Only chats that need more pages compete for the deep-scan slots
         async with (chat_sem if needs_deep else contextlib.nullcontext()):
@@ -1084,7 +1176,7 @@ async def collect_year_review(
                     hit_start = _ingest_messages(msgs0)
 
                     if not hit_start and len(msgs0) == 100:
-                        start_off, err_s = await _probe_offset_at(
+                        start_off, err_s = pre_probe if pre_probe is not None else await _probe_offset_at(
                             client, input_peer, start_utc, now_utc, rpc_sem, pacer, deadline, _notify_flood
                         )
                         if err_s:
@@ -1123,6 +1215,7 @@ async def collect_year_review(
                                 mn = getattr(rn, "messages", None) or []
                                 if not mn:
                                     break
+                                eta.step(uid_str)
                                 if _ingest_messages(mn) or len(mn) < 100:
                                     break
                                 last_id = mn[-1].id
@@ -1282,6 +1375,7 @@ async def collect_year_review(
                 new_checkpoints_since_save = 0
                 save_checkpoint_cb(ckpt)
 
+        eta.set(uid_str, 0)
         _merge_chat_result(
             user=user,
             name=name,
@@ -1309,8 +1403,17 @@ async def collect_year_review(
             chat_incomplete=chat_incomplete,
         )
 
-    if user_dialogs:
-        await asyncio.gather(*(_scan_chat(u, ip, top_id) for u, ip, top_id in user_dialogs))
+    eta.set("__dialogs__", 0)
+    for u, _, top_id in user_dialogs:
+        ce = cached_chats.get(str(u.id))
+        eta.set(str(u.id), 0 if (ce and top_id > 0 and ce.get("top_msg_id") == top_id) else 1)
+    ticker = asyncio.create_task(_eta_ticker()) if raw_progress_cb else None
+    try:
+        if user_dialogs:
+            await asyncio.gather(*(_scan_chat(u, ip, top_id) for u, ip, top_id in user_dialogs))
+    finally:
+        if ticker:
+            ticker.cancel()
 
     for uid, u_call in calls_by_user.items():
         if u_call["count"] > 0:
@@ -1476,6 +1579,7 @@ async def collect_year_review(
             cached_thumbs[did] = url
         return url
 
+    eta.media_left = 1 + len(avatar_target_ids) + len(top_sticker_ids) + len(top_gif_ids)
     media_dl_results = await asyncio.gather(
         _get_or_dl_avatar(f"me_{me.id}", me),
         *(_get_or_dl_avatar(str(uid), user_entities_by_id[uid]) for uid in avatar_target_ids),

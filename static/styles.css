@@ -2609,3 +2609,11 @@ html[data-theme="dark"] .wrapped-hero { border-color: var(--border); box-shadow:
   .display-title { font-size: 2rem; }
   .auth-tab { font-size: 0.6875rem; letter-spacing: 0; }
 }
+
+.proc-eta {
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  min-height: 1.4em;
+}
