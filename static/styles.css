@@ -2535,3 +2535,75 @@ html[data-theme="dark"] .wrapped-hero { border-color: var(--border); box-shadow:
 .login-choice .btn { width: 100%; max-width: 340px; }
 #inputCode { letter-spacing: 0.3em; font-variant-numeric: tabular-nums; text-align: center; }
 #inputCode:placeholder-shown { letter-spacing: normal; text-align: left; }
+
+
+/* =========================================================
+   Mobile login (≤ 640px): compact hero, stacked forms, no iOS zoom
+   ========================================================= */
+@media (max-width: 640px) {
+  .container { padding-top: var(--s-5); }
+  .auth-stage { margin-top: 0; }
+  .auth-hero { margin-bottom: var(--s-5); }
+  .zine-tape-tag { font-size: 0.6875rem; padding: 5px 12px; margin-bottom: var(--s-3); }
+  .display-title { font-size: 2.35rem; margin-bottom: var(--s-3); }
+  .outlined-pop { -webkit-text-stroke-width: 1.5px; text-shadow: 2px 2px 0 var(--ink); }
+  .hero-lead { font-size: 0.9375rem; line-height: 1.45; max-width: 320px; }
+
+  .auth-card {
+    padding: var(--s-4);
+    border-radius: 24px;
+    box-shadow: 0 16px 40px -24px rgba(0, 0, 0, 0.45);
+  }
+  .op-strip-top { margin-bottom: var(--s-4); height: 8px; }
+  .auth-tabs { margin-bottom: var(--s-4); }
+  .auth-tab { min-height: 42px; }
+
+  .auth-state { min-height: 0; gap: var(--s-3); padding: var(--s-2) 0 var(--s-1); }
+  .auth-state h3 { font-size: 1.1875rem; }
+  .auth-desc { font-size: 0.9375rem; max-width: 300px; }
+  .zine-stamp-emblem { width: 72px; height: 72px; }
+  .zine-plane-badge { width: 40px; height: 40px; }
+  .zine-plane-badge svg { width: 20px; height: 20px; }
+  .zine-key-icon { width: 48px; height: 48px; }
+  .zine-key-icon svg { width: 22px; height: 22px; }
+
+  .login-choice .btn,
+  .btn-cta { max-width: none; min-height: 52px; font-size: 1rem; border-radius: 16px; }
+
+  /* Forms: field on top, full-width button below */
+  .form-2fa {
+    flex-direction: column;
+    gap: var(--s-2);
+    max-width: none;
+  }
+  .form-2fa input {
+    width: 100%;
+    min-height: 54px;
+    font-size: 16px; /* < 16px makes iOS Safari zoom the page on focus */
+    border-radius: 16px;
+    padding: 14px 18px;
+    border-color: var(--border);
+    background: var(--surface-2);
+  }
+  .form-2fa input:focus {
+    border-color: var(--ink);
+    box-shadow: none;
+    background: var(--surface);
+  }
+  #inputCode { font-size: 22px; letter-spacing: 0.4em; text-align: center; }
+  #inputCode:placeholder-shown { font-size: 16px; letter-spacing: normal; text-align: center; }
+  .form-2fa .btn { width: 100%; min-height: 52px; border-radius: 16px; font-size: 1rem; }
+
+  .btn-row-subtle { width: 100%; justify-content: space-between; }
+  .btn-row-subtle .btn { flex: 1; }
+
+  .trust-row { flex-direction: column; align-items: center; gap: 6px; font-size: 0.75rem; }
+  .saved-profile-card { max-width: none; }
+  .qr-svg { width: 180px; height: 180px; }
+  .error-text { width: 100%; text-align: center; }
+}
+
+@media (max-width: 360px) {
+  .display-title { font-size: 2rem; }
+  .auth-tab { font-size: 0.6875rem; letter-spacing: 0; }
+}

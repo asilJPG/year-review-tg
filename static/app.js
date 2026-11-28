@@ -1674,7 +1674,7 @@ async function pollQrStatus() {
     } else if (data.status === "2fa_required") {
       clearInterval(qrPollTimer);
       showQrState("qr2fa");
-      $("input2fa").focus();
+      if (!IS_TOUCH) $("input2fa").focus();
     } else if (data.status === "expired" || data.status === "error") {
       clearInterval(qrPollTimer);
       $("qrStatusText").textContent = data.error || "QR-код истёк";
@@ -1826,6 +1826,7 @@ function resetToLanding() {
 
 
 // --- Login by phone number + code (for people on the same phone as Telegram) ---
+const IS_TOUCH = !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
 function showPhoneStep(step) {
   const isCode = step === "code";
   $("formPhone").classList.toggle("hidden", isCode);
@@ -1836,7 +1837,8 @@ function showPhoneStep(step) {
     ? "Код пришёл в Telegram, в чат «Telegram». Скопируй его и вставь сюда."
     : "Введи номер, к которому привязан Telegram. Код придёт в само приложение, в чат «Telegram».";
   $("errorPhone").classList.add("hidden");
-  setTimeout(() => (isCode ? $("inputCode") : $("inputPhone")).focus(), 50);
+  // No auto-focus on touch screens: it pops the keyboard and jumps the page before the user is ready
+  if (!IS_TOUCH) setTimeout(() => (isCode ? $("inputCode") : $("inputPhone")).focus(), 50);
 }
 
 function openPhoneLogin() {
@@ -1897,7 +1899,7 @@ $("formCode").addEventListener("submit", async (e) => {
     if (!res.ok) throw new Error(data.detail || "Неверный код");
     if (data.status === "2fa_required") {
       showQrState("qr2fa");
-      $("input2fa").focus();
+      if (!IS_TOUCH) $("input2fa").focus();
     } else if (data.status === "authorized") {
       hasAuthorizedSession = true;
       currentQrId = null;
@@ -1923,6 +1925,11 @@ if (window.matchMedia && matchMedia("(pointer: coarse)").matches) {
   qrBtn.classList.replace("btn-cta", "btn-ghost");
   phoneBtn.classList.replace("btn-ghost", "btn-cta");
   phoneBtn.parentNode.insertBefore(phoneBtn, qrBtn);
+  const idle = $("qrIdle");
+  const h = idle.querySelector("h3");
+  const d = idle.querySelector(".auth-desc");
+  if (h) h.textContent = "Твой выпуск за пару минут";
+  if (d) d.textContent = "Войди по номеру — код придёт прямо в Telegram. QR пригодится, если сайт открыт на другом устройстве.";
 }
 
 $("btnStartQr").addEventListener("click", startQrLogin);
