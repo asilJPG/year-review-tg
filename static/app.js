@@ -298,11 +298,16 @@ function startProcessingStage() {
   clearInterval(vibeTimer);
   vibeTimer = setInterval(() => {
     vibeEl.style.opacity = "0";
-    setTimeout(() => {
+    let swapped = false;
+    const swap = () => {
+      if (swapped) return;
+      swapped = true;
       vibeIdx = (vibeIdx + 1) % PROCESSING_VIBES.length;
-      vibeEl.textContent = PROCESSING_VIBES[vibeIdx];
-      vibeEl.style.opacity = "1";
-    }, 420);
+      vibeEl.replaceChildren(document.createTextNode(PROCESSING_VIBES[vibeIdx]));
+      requestAnimationFrame(() => { vibeEl.style.opacity = "1"; });
+    };
+    vibeEl.addEventListener("transitionend", swap, { once: true });
+    setTimeout(swap, 600); // fallback if no transition fires (reduced motion, hidden tab)
   }, 5500);
 
   cancelAnimationFrame(counterRafId);
@@ -1753,12 +1758,34 @@ async function startCollection(force = false, isAutoResume = false) {
   }
 }
 
+// A single slow or failed poll must not kill a run that keeps going on the server
+let pollFailSince = 0;
+const POLL_GIVE_UP_MS = 60000;
+
+function notePollFailure(err) {
+  if (!pollFailSince) pollFailSince = Date.now();
+  if (Date.now() - pollFailSince < POLL_GIVE_UP_MS) {
+    $("progressTitle").textContent = "Связь с сервером прервалась, переподключаемся…";
+    return false; // keep polling, the collection continues server-side
+  }
+  pollFailSince = 0;
+  clearInterval(collectPollTimer);
+  stopProcessingStage();
+  showMainScreen("landingSection");
+  showQrState(hasAuthorizedSession ? "qrSaved" : "qrIdle");
+  $("qrError").textContent = (err && err.message) || "Ошибка сети";
+  $("qrError").classList.remove("hidden");
+  return true;
+}
+
 async function pollCollectStatus() {
   if (collectPollInFlight) return false;
   collectPollInFlight = true;
   try {
-    const res = await apiFetch("/api/collect/status", { credentials: "same-origin" });
+    const res = await apiFetch("/api/collect/status", { credentials: "same-origin" }, 15000);
+    if (res.status >= 500) return notePollFailure(new Error(API_UNAVAILABLE_MSG));
     const data = await safeJson(res);
+    pollFailSince = 0;
     if (!res.ok) {
       clearInterval(collectPollTimer);
       stopProcessingStage();
@@ -1803,13 +1830,7 @@ async function pollCollectStatus() {
     }
     return false;
   } catch (err) {
-    clearInterval(collectPollTimer);
-    stopProcessingStage();
-    showMainScreen("landingSection");
-    showQrState(hasAuthorizedSession ? "qrSaved" : "qrIdle");
-    $("qrError").textContent = err.message || "Ошибка сети";
-    $("qrError").classList.remove("hidden");
-    return true;
+    return notePollFailure(err);
   } finally {
     collectPollInFlight = false;
   }
@@ -1967,7 +1988,7 @@ $("btnReset").addEventListener("click", resetToLanding);
 
 async function restoreSavedSession() {
   try {
-    const res = await apiFetch("/api/auth/session", { credentials: "same-origin" }, 6000);
+    const res = await apiFetch("/api/auth/session", { credentials: "same-origin" }, 12000);
     const data = await safeJson(res);
     if (data.authorized && data.user) {
       hasAuthorizedSession = true;

@@ -947,7 +947,9 @@ html[data-theme="dark"] .processing-card { border-color: var(--border); box-shad
   font-weight: 700;
   color: var(--text);
   min-height: 1.5em;
-  transition: opacity 0.4s var(--ease), transform 0.4s var(--ease);
+  transition: opacity 0.35s var(--ease);
+  will-change: opacity;
+  transform: translateZ(0); /* own layer: iOS Safari left stale glyphs ("ПСчитаем…") when fading text */
 }
 
 .proc-big-counter {
